@@ -147,4 +147,16 @@ final class LibrarySnapshotCacheTests: XCTestCase {
         )
         XCTAssertEqual(routed, [])
     }
+
+    func testScanProgressComputesClampedPercentage() {
+        let half = ProjectScanProgress(currentFolder: "2026", foldersScanned: 5, projectsFound: 2, totalFolders: 10)
+        XCTAssertEqual(half.percentComplete, 50)
+
+        let over = ProjectScanProgress(currentFolder: "2026", foldersScanned: 12, projectsFound: 2, totalFolders: 10)
+        XCTAssertEqual(over.percentComplete, 100)
+
+        let measuring = ProjectScanProgress(currentFolder: "2026", foldersScanned: 3, projectsFound: 0, totalFolders: nil, isMeasuring: true)
+        XCTAssertNil(measuring.percentComplete)
+        XCTAssertTrue(measuring.isMeasuring)
+    }
 }

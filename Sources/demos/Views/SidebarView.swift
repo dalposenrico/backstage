@@ -152,20 +152,27 @@ struct SidebarView: View {
                     }
                     .progressViewStyle(.linear)
                     .tint(.accent)
-                    .frame(width: 120)
-                    Text("Loading library…")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.secondaryText)
+                    .frame(width: 132)
+                    HStack(spacing: 6) {
+                        Text(store.scanProgress?.isMeasuring == true ? "Preparing library…" : "Loading library…")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.secondaryText)
+                        if let percent = store.scanProgress?.percentComplete {
+                            Text("\(percent)%")
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(.accent)
+                        }
+                    }
                     if let progress = store.scanProgress {
                         Text(progress.currentFolder)
                             .font(.system(size: 10))
                             .foregroundColor(.tertiaryText)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .frame(maxWidth: 145)
+                            .frame(maxWidth: 155)
                         Text(progress.totalFolders.map {
-                            "\(progress.foldersScanned)/\($0) checked · \(progress.projectsFound) found"
-                        } ?? "Counting folders…")
+                            "\(progress.foldersScanned)/\($0) folders · \(progress.projectsFound) found"
+                        } ?? "Counting folders (\(progress.foldersScanned))…")
                             .font(.system(size: 9, design: .monospaced))
                             .foregroundColor(.tertiaryText)
                     }

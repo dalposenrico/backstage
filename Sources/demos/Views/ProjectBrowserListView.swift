@@ -264,6 +264,19 @@ struct ProjectBrowserListView: View {
 
                 Spacer(minLength: 10)
 
+                if store.isScanning, !store.folderTree.isEmpty {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(store.scanProgress?.percentComplete.map { "Syncing \($0)%" } ?? "Syncing…")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundColor(.secondaryText)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.elevatedBg, in: Capsule())
+                }
+
                 let eligibleProjects = ProjectOffloadStore.shared.eligibleProjectsForAutoOffload(
                     in: store.visibleProjects,
                     threshold: settings.autoOffloadThreshold
@@ -358,7 +371,47 @@ struct ProjectBrowserListView: View {
 
             AutoOffloadLibraryBannerView()
 
-            if viewStyle == "list" {
+            if store.folderTree.isEmpty && store.isScanning {
+                VStack(spacing: 12) {
+                    HStack(spacing: 8) {
+                        Text(store.scanProgress?.isMeasuring == true ? "Measuring library…" : "Loading your library…")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.primaryText)
+                        if let percent = store.scanProgress?.percentComplete {
+                            Text("\(percent)%")
+                                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                .foregroundColor(.accent)
+                        }
+                    }
+
+                    Group {
+                        if let fraction = store.scanProgress?.fractionComplete {
+                            ProgressView(value: fraction)
+                        } else {
+                            ProgressView()
+                        }
+                    }
+                    .progressViewStyle(.linear)
+                    .tint(.accent)
+                    .frame(width: 260)
+
+                    if let progress = store.scanProgress {
+                        Text(progress.currentFolder)
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: 320)
+
+                        Text(progress.totalFolders.map {
+                            "\(progress.foldersScanned) of \($0) folders · \(progress.projectsFound) projects found"
+                        } ?? "Counting folders (\(progress.foldersScanned))…")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(.tertiaryText)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if viewStyle == "list" {
                 GeometryReader { proxy in
                     let minTableWidth: CGFloat = 920
                     let tableWidth = max(proxy.size.width, minTableWidth)

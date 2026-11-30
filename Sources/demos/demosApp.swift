@@ -96,100 +96,12 @@ struct demosApp: App {
             }
 
             CommandMenu("Tools") {
-                Button("Spotlight Search (\(spotlightHotkey.shortcutDisplayString))…") {
-                    SpotlightPanelPresenter.shared.toggle()
-                }
-                .disabled(!spotlightHotkey.isEnabled)
-
+                toolsSearchAndExportCommands
                 Divider()
-
-                Button("Ableton Auto-Export") {
-                    globalHotkey.triggerExport()
-                }
-                .keyboardShortcut(.f1, modifiers: [])
-
-                Button("Ableton Auto-Export (Alternative)") {
-                    globalHotkey.triggerExport()
-                }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
-
+                toolsProjectWindowCommands
+                toolsStudioWindowCommands
                 Divider()
-
-                Button("Versions (A/B Compare)…") {
-                    openWindow(id: "ab-compare")
-                    WindowPresenter.showABCompare()
-                }
-                .keyboardShortcut("v", modifiers: [.command, .shift])
-
-                Button("Project Notes…") {
-                    openWindow(id: "project-notes")
-                    WindowPresenter.showProjectNotes()
-                }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-
-                Button("[untitled] Automation…") {
-                    openWindow(id: "untitled-automation")
-                    WindowPresenter.showUntitledAutomation(dismissingMenuBarPanel: false)
-                }
-                .keyboardShortcut("u", modifiers: [.command, .shift])
-
-                Button("Channel Plugin Runner…") {
-                    openWindow(id: "channel-plugin-runner")
-                    WindowPresenter.showChannelPluginRunner()
-                }
-                .keyboardShortcut("p", modifiers: [.command, .option])
-
-                Button("Close All Plugin Windows") {
-                    pluginCloser.closePluginWindows()
-                }
-                .keyboardShortcut("w", modifiers: [.command, .option])
-
-                Button("Name Generator…") {
-                    openWindow(id: "name-generator")
-                    WindowPresenter.showNameGenerator(dismissingMenuBarPanel: false)
-                }
-
-                Button("Workflow Editor…") {
-                    openWindow(id: "studio-companion")
-                    WindowPresenter.showWorkflowEditor()
-                }
-
-                Button("Sample Library Cleaner…") {
-                    openWindow(id: "sample-library-cleaner")
-                    WindowPresenter.showSampleLibraryCleaner()
-                }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
-
-                Divider()
-
-                Button(settings.isFloatingWidgetActive ? "Hide Floating HUD" : "Show Floating HUD") {
-                    settings.isFloatingWidgetActive.toggle()
-                    if settings.isFloatingWidgetActive {
-                        openWindow(id: "floating-widget")
-                        WindowPresenter.showFloatingWidget(pinned: settings.isFloatingWidgetPinned, collapsed: settings.isFloatingWidgetCollapsed)
-                    } else {
-                        WindowPresenter.hideFloatingWidget()
-                    }
-                }
-                .keyboardShortcut("w", modifiers: [.command, .shift])
-
-                Divider()
-
-                Button("Focus Timer…") {
-                    openWindow(id: "focus-timer")
-                    WindowPresenter.showFocusTimer(pinned: dailyFocus.keepsTimerOnTop)
-                }
-
-                Button("Focus Planner…") {
-                    openWindow(id: "focus-planner")
-                    WindowPresenter.showFocusPlanner()
-                }
-
-                Divider()
-
-                Button("Ableton Crash Analyzer…") {
-                    toolLaunchers.launchAbletonCrashAnalyzer()
-                }
+                toolsUtilityCommands
             }
 
             CommandMenu("Project Panel") {
@@ -344,5 +256,108 @@ struct demosApp: App {
         }
         .menuBarExtraStyle(.window)
 
+    }
+
+    @ViewBuilder
+    private var toolsSearchAndExportCommands: some View {
+        Button("Spotlight Search (\(spotlightHotkey.shortcutDisplayString))…") {
+            SpotlightPanelPresenter.shared.toggle()
+        }
+        .disabled(!spotlightHotkey.isEnabled)
+
+        Divider()
+
+        Button("Ableton Auto-Export") {
+            globalHotkey.triggerExport()
+        }
+        .keyboardShortcut(.f1, modifiers: [])
+
+        Button("Ableton Auto-Export (Alternative)") {
+            globalHotkey.triggerExport()
+        }
+        .keyboardShortcut("e", modifiers: [.command, .shift])
+    }
+
+    @ViewBuilder
+    private var toolsProjectWindowCommands: some View {
+        Button("Versions (A/B Compare)…") {
+            openWindow(id: "ab-compare")
+            WindowPresenter.showABCompare()
+        }
+        .keyboardShortcut("v", modifiers: [.command, .shift])
+
+        Button("Project Notes…") {
+            openWindow(id: "project-notes")
+            WindowPresenter.showProjectNotes()
+        }
+        .keyboardShortcut("n", modifiers: [.command, .shift])
+
+        Button("[untitled] Automation…") {
+            openWindow(id: "untitled-automation")
+            WindowPresenter.showUntitledAutomation(dismissingMenuBarPanel: false)
+        }
+        .keyboardShortcut("u", modifiers: [.command, .shift])
+
+        Button("Channel Plugin Runner…") {
+            openWindow(id: "channel-plugin-runner")
+            WindowPresenter.showChannelPluginRunner()
+        }
+        .keyboardShortcut("p", modifiers: [.command, .option])
+
+        Button("Close All Plugin Windows") {
+            pluginCloser.closePluginWindows()
+        }
+        .keyboardShortcut("w", modifiers: [.command, .option])
+    }
+
+    @ViewBuilder
+    private var toolsStudioWindowCommands: some View {
+        Button("Name Generator…") {
+            openWindow(id: "name-generator")
+            WindowPresenter.showNameGenerator(dismissingMenuBarPanel: false)
+        }
+
+        Button("Workflow Editor…") {
+            openWindow(id: "studio-companion")
+            WindowPresenter.showWorkflowEditor()
+        }
+
+        Button("Sample Library Cleaner…") {
+            openWindow(id: "sample-library-cleaner")
+            WindowPresenter.showSampleLibraryCleaner()
+        }
+        .keyboardShortcut("l", modifiers: [.command, .shift])
+    }
+
+    @ViewBuilder
+    private var toolsUtilityCommands: some View {
+        Button(settings.isFloatingWidgetActive ? "Hide Floating HUD" : "Show Floating HUD") {
+            settings.isFloatingWidgetActive.toggle()
+            if settings.isFloatingWidgetActive {
+                openWindow(id: "floating-widget")
+                WindowPresenter.showFloatingWidget(pinned: settings.isFloatingWidgetPinned, collapsed: settings.isFloatingWidgetCollapsed)
+            } else {
+                WindowPresenter.hideFloatingWidget()
+            }
+        }
+        .keyboardShortcut("w", modifiers: [.command, .shift])
+
+        Divider()
+
+        Button("Focus Timer…") {
+            openWindow(id: "focus-timer")
+            WindowPresenter.showFocusTimer(pinned: dailyFocus.keepsTimerOnTop)
+        }
+
+        Button("Focus Planner…") {
+            openWindow(id: "focus-planner")
+            WindowPresenter.showFocusPlanner()
+        }
+
+        Divider()
+
+        Button("Ableton Crash Analyzer…") {
+            toolLaunchers.launchAbletonCrashAnalyzer()
+        }
     }
 }

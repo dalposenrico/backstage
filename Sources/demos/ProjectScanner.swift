@@ -5,22 +5,29 @@ struct ProjectScanProgress: Equatable, Sendable {
     let foldersScanned: Int
     let projectsFound: Int
     let totalFolders: Int?
+    let isMeasuring: Bool
 
     init(
         currentFolder: String,
         foldersScanned: Int,
         projectsFound: Int,
-        totalFolders: Int? = nil
+        totalFolders: Int? = nil,
+        isMeasuring: Bool = false
     ) {
         self.currentFolder = currentFolder
         self.foldersScanned = foldersScanned
         self.projectsFound = projectsFound
         self.totalFolders = totalFolders
+        self.isMeasuring = isMeasuring
     }
 
     var fractionComplete: Double? {
         guard let totalFolders, totalFolders > 0 else { return nil }
         return min(max(Double(foldersScanned) / Double(totalFolders), 0), 1)
+    }
+
+    var percentComplete: Int? {
+        fractionComplete.map { min(100, max(0, Int(($0 * 100).rounded()))) }
     }
 }
 
@@ -71,7 +78,7 @@ enum ProjectScanner {
                 projectsFound: 0
             ))
             var countVisited = Set<String>()
-            let totalFolders = countScannableFolders(at: root, depth: 0, visited: &countVisited)
+            let totalFolders = countScannableFolders(at: root, depth: 0, visited: &countVisited) { _ in }
             var reporter = ScanReporter(root: root, totalFolders: totalFolders, progress: progress)
             var buildVisited = Set<String>()
             var state = IncrementalBuildState(
@@ -102,7 +109,23 @@ enum ProjectScanner {
         await Task.detached(priority: .userInitiated) {
             let previousProjects = existingSnapshot?.projectsByStandardizedPath() ?? [:]
             let previousStamps = existingSnapshot?.projectStamps ?? [:]
-            let estimatedTotal: Int? = existingSnapshot.map { max(1, $0.totalFoldersScanned) }
+            let estimatedTotal: Int
+            if let existingSnapshot {
+                estimatedTotal = max(1, existingSnapshot.totalFoldersScanned)
+            } else {
+                var countVisited = Set<String>()
+                var measuredCount = 0
+                estimatedTotal = max(1, countScannableFolders(at: root, depth: 0, visited: &countVisited) { folder in
+                    measuredCount += 1
+                    progress(ProjectScanProgress(
+                        currentFolder: folder.lastPathComponent,
+                        foldersScanned: measuredCount,
+                        projectsFound: 0,
+                        totalFolders: nil,
+                        isMeasuring: true
+                    ))
+                })
+            }
 
             var reporter = ScanReporter(root: root, totalFolders: estimatedTotal, progress: progress)
             var visited = Set<String>()
@@ -288,10 +311,16 @@ enum ProjectScanner {
 
     /// A lightweight first pass gives the UI a truthful denominator without
     /// walking inside Ableton projects, samples, backups, bundles, or export folders.
-    private static func countScannableFolders(at folder: URL, depth: Int, visited: inout Set<String>) -> Int {
+    private static func countScannableFolders(
+        at folder: URL,
+        depth: Int,
+        visited: inout Set<String>,
+        onVisit: ((URL) -> Void)? = nil
+    ) -> Int {
         guard depth < 8 else { return 0 }
         let canonical = folder.resolvingSymlinksInPath().path
         guard visited.insert(canonical).inserted else { return 0 }
+        onVisit?(folder)
 
         guard let contents = try? FileManager.default.contentsOfDirectory(
                 at: folder,
@@ -304,7 +333,7 @@ enum ProjectScanner {
         }
         return 1 + contents.reduce(into: 0) { count, item in
             if isScannableSubdirectory(item) {
-                count += countScannableFolders(at: item, depth: depth + 1, visited: &visited)
+                count += countScannableFolders(at: item, depth: depth + 1, visited: &visited, onVisit: onVisit)
             }
         }
     }

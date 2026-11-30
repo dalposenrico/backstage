@@ -2920,10 +2920,10 @@ private struct HomeLibraryStatusView: View {
     }
 
     private func progressSummary(_ progress: ProjectScanProgress) -> String {
-        let folders = progress.totalFolders.map {
-            "\(progress.foldersScanned) of \($0) folders checked"
-        } ?? "Counting folders"
-        return "\(folders) · \(progress.projectsFound) projects found"
+        if let total = progress.totalFolders, let percent = progress.percentComplete {
+            return "\(percent)% · \(progress.foldersScanned) of \(total) folders · \(progress.projectsFound) found"
+        }
+        return "Measuring folders (\(progress.foldersScanned))…"
     }
 
     private var title: String {

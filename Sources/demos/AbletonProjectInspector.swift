@@ -328,6 +328,10 @@ enum Gunzip {
     @_silgen_name("gzclose") private static func gzclose(_ file: GZFile) -> Int32
 
     static func readTextFile(at url: URL) -> String? {
+        var st = stat()
+        if lstat(url.path, &st) == 0, (st.st_flags & UInt32(SF_DATALESS)) != 0 {
+            return nil
+        }
         let file = url.path.withCString { path in
             "rb".withCString { mode in gzopen(path, mode) }
         }
