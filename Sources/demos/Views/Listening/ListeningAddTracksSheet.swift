@@ -5,12 +5,15 @@ import UniformTypeIdentifiers
 struct ListeningAddTracksSheet: View {
     let playlistID: UUID
     @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var player: AudioPlayer
     @EnvironmentObject private var listeningStore: ListeningStore
     @EnvironmentObject private var progressStore: ProjectProgressStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var searchQuery = ""
     @State private var expandedProjectIDs: Set<Project.ID> = []
+    @State private var hoveredTrackID: Track.ID?
+    @State private var hoveredArtworkProjectID: Project.ID?
     @State private var isDropTargeted = false
 
     private var playlist: ListeningPlaylist? {
@@ -149,10 +152,33 @@ struct ListeningAddTracksSheet: View {
 
             Divider().background(Color.divider)
 
-            HStack {
+            HStack(spacing: 12) {
                 Text("\(playlist?.tracks.count ?? 0) tracks in playlist")
                     .font(.system(size: 11))
                     .foregroundColor(.tertiaryText)
+
+                if let current = player.currentTrack {
+                    Button {
+                        player.togglePlayPause()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(.accent)
+                            Text(current.displayName)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(.secondaryText)
+                                .lineLimit(1)
+                                .frame(maxWidth: 220, alignment: .leading)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Color.white.opacity(0.06), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(player.isPlaying ? "Pause preview" : "Resume preview")
+                }
+
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
@@ -173,6 +199,43 @@ struct ListeningAddTracksSheet: View {
 
         VStack(spacing: 0) {
             HStack(spacing: 12) {
+                // Click artwork to preview the project's latest export without expanding
+                if let latestTrack {
+                    let isLatestActive = player.currentTrack?.id == latestTrack.id
+                    let isArtworkHovered = hoveredArtworkProjectID == project.id
+                    Button {
+                        togglePreview(latestTrack)
+                    } label: {
+                        ZStack {
+                            ProjectArtworkImage(project: project)
+                                .frame(width: 42, height: 42)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                            if isLatestActive || isArtworkHovered {
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(Color.black.opacity(0.45))
+                                    .frame(width: 42, height: 42)
+                                Image(systemName: (isLatestActive && player.isPlaying) ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(.white)
+                            }
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(isLatestActive ? Color.accent : Color.clear, lineWidth: 1.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { isOver in
+                        hoveredArtworkProjectID = isOver ? project.id : (hoveredArtworkProjectID == project.id ? nil : hoveredArtworkProjectID)
+                    }
+                    .help("Preview latest export")
+                } else {
+                    ProjectArtworkImage(project: project)
+                        .frame(width: 42, height: 42)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
                         if expandedProjectIDs.contains(project.id) {
@@ -183,10 +246,6 @@ struct ListeningAddTracksSheet: View {
                     }
                 } label: {
                     HStack(spacing: 12) {
-                        ProjectArtworkImage(project: project)
-                            .frame(width: 42, height: 42)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text(project.name)
@@ -252,48 +311,7 @@ struct ListeningAddTracksSheet: View {
                 Divider().background(Color.divider)
                 VStack(spacing: 2) {
                     ForEach(project.sortedTracks) { track in
-                        let alreadyAdded = existingPaths.contains(track.url.standardizedFileURL.path)
-                        HStack(spacing: 10) {
-                            Image(systemName: "waveform")
-                                .font(.system(size: 10))
-                                .foregroundColor(.tertiaryText)
-                                .frame(width: 16)
-
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(track.displayName)
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundColor(.primaryText)
-                                    .lineLimit(1)
-                                HStack(spacing: 6) {
-                                    Text(track.fileExtension.uppercased())
-                                    if let date = track.modificationDate {
-                                        Text("· \(date.compactCalendarDate)")
-                                    }
-                                }
-                                .font(.system(size: 10))
-                                .foregroundColor(.tertiaryText)
-                            }
-
-                            Spacer()
-
-                            Button {
-                                addTrack(track, from: project)
-                            } label: {
-                                Label(alreadyAdded ? "Added" : "Add", systemImage: alreadyAdded ? "checkmark" : "plus")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundColor(alreadyAdded ? .accent : .primaryText)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        alreadyAdded ? Color.accent.opacity(0.12) : Color.white.opacity(0.07),
-                                        in: RoundedRectangle(cornerRadius: 6)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(alreadyAdded)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                        exportPreviewRow(track: track, project: project)
                     }
                 }
                 .padding(.vertical, 4)
@@ -302,6 +320,102 @@ struct ListeningAddTracksSheet: View {
         }
         .background(Color.surfaceBg, in: RoundedRectangle(cornerRadius: 11))
         .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.subtleBorder, lineWidth: 0.7))
+    }
+
+    @ViewBuilder
+    private func exportPreviewRow(track: Track, project: Project) -> some View {
+        let alreadyAdded = existingPaths.contains(track.url.standardizedFileURL.path)
+        let isCurrent = player.currentTrack?.id == track.id
+        let isHovered = hoveredTrackID == track.id
+
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                ZStack {
+                    if isCurrent {
+                        Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.accent)
+                            .symbolEffect(.variableColor.iterative.dimInactiveLayers, isActive: player.isPlaying)
+                    } else if isHovered {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 10))
+                            .foregroundColor(.primaryText)
+                    } else {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 10))
+                            .foregroundColor(.tertiaryText)
+                    }
+                }
+                .frame(width: 16, height: 16)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(track.displayName)
+                        .font(.system(size: 12.5, weight: isCurrent ? .semibold : .medium))
+                        .foregroundColor(isCurrent ? .accent : .primaryText)
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(track.fileExtension.uppercased())
+                        if let date = track.modificationDate {
+                            Text("· \(date.compactCalendarDate)")
+                        }
+                    }
+                    .font(.system(size: 10))
+                    .foregroundColor(.tertiaryText)
+                }
+
+                Spacer()
+
+                if isCurrent {
+                    AddTracksPreviewTimeLabel(timeline: player.timeline)
+                }
+
+                Button {
+                    addTrack(track, from: project)
+                } label: {
+                    Label(alreadyAdded ? "Added" : "Add", systemImage: alreadyAdded ? "checkmark" : "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(alreadyAdded ? .accent : .primaryText)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            alreadyAdded ? Color.accent.opacity(0.12) : Color.white.opacity(0.07),
+                            in: RoundedRectangle(cornerRadius: 6)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(alreadyAdded)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+
+            if isCurrent {
+                AddTracksPreviewProgressBar(timeline: player.timeline) { frac in
+                    player.seek(to: frac * player.duration)
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 4)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(isCurrent ? Color.accent.opacity(0.08) : (isHovered ? Color.white.opacity(0.04) : Color.clear))
+                .padding(.horizontal, 4)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            hoveredTrackID = hovering ? track.id : (hoveredTrackID == track.id ? nil : hoveredTrackID)
+        }
+        .onTapGesture {
+            togglePreview(track)
+        }
+    }
+
+    private func togglePreview(_ track: Track) {
+        if player.currentTrack?.id == track.id {
+            player.togglePlayPause()
+        } else {
+            store.playTrack(track)
+        }
     }
 
     private func addTrack(_ track: Track, from project: Project) {
@@ -346,5 +460,45 @@ struct ListeningAddTracksSheet: View {
             }
         }
         return true
+    }
+}
+
+private struct AddTracksPreviewTimeLabel: View {
+    @ObservedObject var timeline: PlaybackTimeline
+
+    var body: some View {
+        if timeline.duration > 0 {
+            Text("\(timeline.currentTime.mmss) / \(timeline.duration.mmss)")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(.secondaryText)
+        }
+    }
+}
+
+private struct AddTracksPreviewProgressBar: View {
+    @ObservedObject var timeline: PlaybackTimeline
+    let onSeek: (Double) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.09))
+                    .frame(height: 2.5)
+                Capsule()
+                    .fill(Color.accent)
+                    .frame(width: geo.size.width * max(0, min(1, timeline.progress)), height: 2.5)
+            }
+            .frame(height: 10)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let frac = max(0, min(1, value.location.x / max(1, geo.size.width)))
+                        onSeek(frac)
+                    }
+            )
+        }
+        .frame(height: 10)
     }
 }
