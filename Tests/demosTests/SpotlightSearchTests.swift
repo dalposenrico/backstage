@@ -495,4 +495,24 @@ final class SpotlightSearchTests: XCTestCase {
         SpotlightPanelPresenter.shared.deactivate()
         XCTAssertFalse(SpotlightPanelPresenter.shared.hasLoadedPanel)
     }
+
+    func testClientDiscoveryIgnoresDirectProjectAndHiddenFolders() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ClientDiscoveryTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let clientA = tmp.appendingPathComponent("Studio Client A", isDirectory: true)
+        let clientB = tmp.appendingPathComponent("Artist B", isDirectory: true)
+        let directProject = tmp.appendingPathComponent("Standalone Song", isDirectory: true)
+        let hidden = tmp.appendingPathComponent(".Trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: clientA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: clientB, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: directProject, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: hidden, withIntermediateDirectories: true)
+        try Data().write(to: directProject.appendingPathComponent("Track.als"))
+
+        let discovered = ClientWorkManager.discoverClientNames(in: tmp)
+        XCTAssertEqual(discovered, ["Artist B", "Studio Client A"])
+    }
 }

@@ -45,13 +45,13 @@ struct SpotlightSearchView: View {
     }
 
     private func focusSearchField(selectAll: Bool = false) {
+        isSearchFocused = true
         DispatchQueue.main.async {
             isSearchFocused = true
             guard selectAll, !controller.query.isEmpty else { return }
-            DispatchQueue.main.async {
-                if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
-                    editor.selectAll(nil)
-                }
+            let keyWindow = NSApp.keyWindow ?? NSApp.windows.first(where: { $0 is SpotlightNSPanel })
+            if let editor = keyWindow?.firstResponder as? NSTextView {
+                editor.selectAll(nil)
             }
         }
     }

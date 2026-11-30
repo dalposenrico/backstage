@@ -85,19 +85,31 @@ final class ClientWorkManager: ObservableObject {
 
     /// Scans the client work base folder for subdirectories (each subdirectory is a client).
     func refreshDiscoveredClients() {
-        let base = clientWorkBaseURL
-        guard FileManager.default.fileExists(atPath: base.path) else {
-            discoveredClientNames = []
-            return
+        let updated = Self.discoverClientNames(in: clientWorkBaseURL)
+        if updated != discoveredClientNames {
+            discoveredClientNames = updated
         }
+    }
 
-        guard let contents = try? FileManager.default.contentsOfDirectory(
-            at: base,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            discoveredClientNames = []
-            return
+    /// Scans the client work base folder off the main actor and updates `discoveredClientNames` if changed.
+    func refreshDiscoveredClientsAsync() async {
+        let base = clientWorkBaseURL
+        let updated = await Task.detached(priority: .userInitiated) {
+            Self.discoverClientNames(in: base)
+        }.value
+        if updated != discoveredClientNames {
+            discoveredClientNames = updated
+        }
+    }
+
+    nonisolated static func discoverClientNames(in base: URL) -> [String] {
+        guard FileManager.default.fileExists(atPath: base.path),
+              let contents = try? FileManager.default.contentsOfDirectory(
+                  at: base,
+                  includingPropertiesForKeys: [.isDirectoryKey],
+                  options: [.skipsHiddenFiles]
+              ) else {
+            return []
         }
 
         var names: [String] = []
@@ -110,12 +122,11 @@ final class ClientWorkManager: ObservableObject {
                 }
             }
         }
-
-        discoveredClientNames = names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     /// Checks if a folder directly contains an Ableton project (.als file).
-    private func isDirectProjectFolder(_ url: URL) -> Bool {
+    nonisolated private static func isDirectProjectFolder(_ url: URL) -> Bool {
         guard let items = try? FileManager.default.contentsOfDirectory(
             at: url,
             includingPropertiesForKeys: nil,

@@ -819,6 +819,7 @@ enum SpotlightSearchEngine {
             byLowerKey[key] = entry
         }
 
+        let discoveredLower = Set(context.clientNames.map { $0.lowercased() })
         return byLowerKey.values.map { entry in
             let pendingCount = entry.projects.reduce(0) { total, project in
                 let meta = context.metadataForProject(project)
@@ -830,9 +831,11 @@ enum SpotlightSearchEngine {
             }
             let candidateFolder = context.clientBaseURL.appendingPathComponent(entry.name, isDirectory: true)
             let fallbackFolder = entry.projects.first?.folderURL
-            let folderURL: URL? = context.folderExists(candidateFolder)
+            let folderURL: URL? = discoveredLower.contains(entry.name.lowercased())
                 ? candidateFolder
-                : (fallbackFolder.flatMap { context.folderExists($0) ? $0 : nil })
+                : (context.folderExists(candidateFolder)
+                    ? candidateFolder
+                    : (fallbackFolder.flatMap { context.folderExists($0) ? $0 : nil }))
             return ClientRecord(
                 name: entry.name,
                 projectCount: entry.projects.count,

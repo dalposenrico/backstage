@@ -126,7 +126,6 @@ final class SpotlightSearchController: ObservableObject {
         selectedActionIndex = 0
         focusToken &+= 1
         selectAllToken &+= 1
-        ClientWorkManager.shared.refreshDiscoveredClients()
         refreshResults(resetSelection: false)
     }
 
@@ -513,6 +512,15 @@ final class SpotlightPanelPresenter: NSObject {
     ) {
         controller.openWindowAction = openWindow
         controller.openSettingsAction = openSettings
+        if SpotlightHotkeyManager.shared?.isEnabled == true {
+            prewarmIfNeeded()
+        }
+    }
+
+    func prewarmIfNeeded() {
+        guard panel == nil else { return }
+        let frame = targetPanelFrame()
+        createPanel(frame: frame)
     }
 
     func toggle() {
@@ -534,34 +542,37 @@ final class SpotlightPanelPresenter: NSObject {
 
         controller.prepareForPresentation()
 
-        let targetScreen = activeScreen()
-        let visible = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let targetHeight = desiredPanelHeight()
-
-        let x = visible.midX - panelWidth / 2
-        let topY = visible.maxY - max(96, visible.height * 0.16)
-        let frame = NSRect(x: x, y: topY - targetHeight, width: panelWidth, height: targetHeight)
-
+        let frame = targetPanelFrame()
         if panel == nil {
             createPanel(frame: frame)
         }
 
         guard let panel else { return }
-        panel.setFrame(frame, display: true)
-        panel.alphaValue = 0
+        panel.setFrame(frame, display: false)
+        panel.alphaValue = 1.0
 
-        NSApp.activate(ignoringOtherApps: true)
+        // Present as a non-activating floating panel so Ableton Live / other apps
+        // keep frontmost focus and opening doesn't wait on a cross-display app activation.
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
 
         installKeyMonitor()
         installResignObserver()
 
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.12
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().alphaValue = 1.0
+        Task { @MainActor [weak self] in
+            await ClientWorkManager.shared.refreshDiscoveredClientsAsync()
+            guard let self, self.isVisible else { return }
+            self.controller.refreshResults(resetSelection: false)
         }
+    }
+
+    private func targetPanelFrame() -> NSRect {
+        let targetScreen = activeScreen()
+        let visible = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let targetHeight = desiredPanelHeight()
+        let x = visible.midX - panelWidth / 2
+        let topY = visible.maxY - max(96, visible.height * 0.16)
+        return NSRect(x: x, y: topY - targetHeight, width: panelWidth, height: targetHeight)
     }
 
     func hide(restorePreviousApp: Bool = false, immediate: Bool = false) {
@@ -570,34 +581,14 @@ final class SpotlightPanelPresenter: NSObject {
         let appToRestore = restorePreviousApp ? previousFrontmostApp : nil
         previousFrontmostApp = nil
 
-        guard panel.isVisible else {
-            if let appToRestore, !appToRestore.isTerminated {
-                appToRestore.activate()
-            }
-            return
-        }
-
-        if immediate {
+        if panel.isVisible {
             panel.orderOut(nil)
-            panel.alphaValue = 1.0
-            if let appToRestore, !appToRestore.isTerminated {
-                appToRestore.activate()
-            }
-            return
         }
+        panel.alphaValue = 1.0
 
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.09
-            panel.animator().alphaValue = 0
-        }, completionHandler: {
-            Task { @MainActor in
-                panel.orderOut(nil)
-                panel.alphaValue = 1.0
-                if let appToRestore, !appToRestore.isTerminated {
-                    appToRestore.activate()
-                }
-            }
-        })
+        if let appToRestore, !appToRestore.isTerminated, NSApp.isActive {
+            appToRestore.activate()
+        }
     }
 
     private func createPanel(frame: NSRect) {
@@ -609,7 +600,8 @@ final class SpotlightPanelPresenter: NSObject {
         )
         newPanel.title = "Spotlight Search"
         newPanel.isFloatingPanel = true
-        newPanel.level = .floating
+        newPanel.becomesKeyOnlyIfNeeded = false
+        newPanel.level = .popUpMenu
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         newPanel.backgroundColor = .clear
         newPanel.isOpaque = false
