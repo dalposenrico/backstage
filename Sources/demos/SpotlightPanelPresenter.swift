@@ -26,6 +26,9 @@ final class SpotlightSearchController: ObservableObject {
     }
     @Published var selectedIndex: Int = 0
     @Published var focusToken: Int = 0
+    @Published var pendingActionProject: Project?
+    @Published var pendingActions: [SpotlightProjectAction] = []
+    @Published var selectedActionIndex: Int = 0
     @Published private(set) var results = SpotlightSearchResults(
         items: [],
         countsByCategory: [:],
@@ -49,6 +52,12 @@ final class SpotlightSearchController: ObservableObject {
     var openWindowAction: ((String) -> Void)?
     var openSettingsAction: (() -> Void)?
     var showMainWindowAction: (() -> Void) = { WindowPresenter.showMainWindow() }
+    lazy var openInAbletonAction: ((Project) -> Void) = { [weak self] project in
+        self?.appStore?.openInAbleton(project)
+    }
+    lazy var openProjectInAppAction: ((Project) -> Void) = { [weak self] project in
+        self?.appStore?.openInMainWindow(project)
+    }
     var onRequestDismiss: ((_ restorePreviousApp: Bool, _ immediate: Bool) -> Void)?
     var onContentSizeHintChanged: (() -> Void)?
     var revealInFinderAction: ((URL) -> Void) = { url in
@@ -92,9 +101,70 @@ final class SpotlightSearchController: ObservableObject {
         query = ""
         selectedCategory = .all
         selectedIndex = 0
+        pendingActionProject = nil
+        pendingActions = []
+        selectedActionIndex = 0
         focusToken &+= 1
         ClientWorkManager.shared.refreshDiscoveredClients()
         refreshResults(resetSelection: true)
+    }
+
+    var isActionMenuPresented: Bool {
+        pendingActionProject != nil && !pendingActions.isEmpty
+    }
+
+    func presentActionMenu(for project: Project) {
+        let actions = SpotlightProjectAction.actions(for: project)
+        pendingActionProject = project
+        pendingActions = actions
+        selectedActionIndex = 0
+        onContentSizeHintChanged?()
+    }
+
+    func dismissActionMenu() {
+        pendingActionProject = nil
+        pendingActions = []
+        selectedActionIndex = 0
+        focusToken &+= 1
+        onContentSizeHintChanged?()
+    }
+
+    func moveActionSelection(delta: Int) {
+        let count = pendingActions.count
+        guard count > 0 else {
+            selectedActionIndex = 0
+            return
+        }
+        selectedActionIndex = (selectedActionIndex + delta + count) % count
+    }
+
+    func executePendingAction() {
+        guard let project = pendingActionProject,
+              pendingActions.indices.contains(selectedActionIndex) else { return }
+        executeProjectAction(pendingActions[selectedActionIndex], for: project)
+    }
+
+    func executeProjectAction(_ action: SpotlightProjectAction, for project: Project) {
+        pendingActionProject = nil
+        pendingActions = []
+        selectedActionIndex = 0
+
+        switch action {
+        case .openInAbleton:
+            onRequestDismiss?(false, false)
+            if project.isOffloaded {
+                showMainWindowAction()
+            }
+            openInAbletonAction(project)
+
+        case .openInApp:
+            onRequestDismiss?(false, false)
+            openProjectInAppAction(project)
+
+        case .revealInFinder:
+            onRequestDismiss?(false, true)
+            revealInFinderAction(project.folderURL)
+        }
     }
 
     func refreshResults(resetSelection: Bool) {
@@ -196,8 +266,7 @@ final class SpotlightSearchController: ObservableObject {
 
         switch item.kind {
         case .project(let project):
-            onRequestDismiss?(false, false)
-            appStore?.openInMainWindow(project)
+            presentActionMenu(for: project)
 
         case .playlist(let playlist):
             onRequestDismiss?(false, false)
@@ -508,15 +577,16 @@ final class SpotlightPanelPresenter: NSObject {
     private func desiredPanelHeight() -> CGFloat {
         let count = controller.results.items.count
         let sectionCount = controller.results.sections.count
+        let minRequired: CGFloat = controller.isActionMenuPresented ? 310 : 220
         if count == 0 {
-            return 192
+            return max(192, minRequired)
         }
         let headerAndSearch: CGFloat = 104
         let footer: CGFloat = 34
         let rowsHeight = CGFloat(count) * 48
         let sectionHeadersHeight = controller.selectedCategory == .all ? CGFloat(sectionCount) * 24 : 0
         let raw = headerAndSearch + rowsHeight + sectionHeadersHeight + footer + 14
-        return min(max(raw, 220), 530)
+        return min(max(raw, minRequired), 530)
     }
 
     private func updatePanelHeight() {
@@ -549,28 +619,55 @@ final class SpotlightPanelPresenter: NSObject {
 
             switch Int(event.keyCode) {
             case kVK_Escape:
-                self.hide(restorePreviousApp: true)
+                if self.controller.isActionMenuPresented {
+                    self.controller.dismissActionMenu()
+                } else {
+                    self.hide(restorePreviousApp: true)
+                }
                 return nil
 
             case kVK_DownArrow:
-                self.controller.moveSelection(delta: 1)
+                if self.controller.isActionMenuPresented {
+                    self.controller.moveActionSelection(delta: 1)
+                } else {
+                    self.controller.moveSelection(delta: 1)
+                }
                 return nil
 
             case kVK_UpArrow:
-                self.controller.moveSelection(delta: -1)
+                if self.controller.isActionMenuPresented {
+                    self.controller.moveActionSelection(delta: -1)
+                } else {
+                    self.controller.moveSelection(delta: -1)
+                }
                 return nil
 
             case kVK_Tab:
-                self.controller.cycleCategory(forward: !flags.contains(.shift))
+                if !self.controller.isActionMenuPresented {
+                    self.controller.cycleCategory(forward: !flags.contains(.shift))
+                }
                 return nil
 
             case kVK_Return, kVK_ANSI_KeypadEnter:
                 let reveal = flags.contains(.command)
                 let quickPlay = flags.contains(.option)
-                self.controller.executeSelected(revealInFinder: reveal, quickPlay: quickPlay)
+                if self.controller.isActionMenuPresented {
+                    if reveal, let project = self.controller.pendingActionProject {
+                        self.controller.executeProjectAction(.revealInFinder, for: project)
+                    } else if quickPlay, let item = self.controller.selectedItem {
+                        self.controller.toggleQuickPlay(for: item)
+                    } else {
+                        self.controller.executePendingAction()
+                    }
+                } else {
+                    self.controller.executeSelected(revealInFinder: reveal, quickPlay: quickPlay)
+                }
                 return nil
 
             default:
+                if self.controller.isActionMenuPresented && flags.isEmpty {
+                    self.controller.dismissActionMenu()
+                }
                 break
             }
 

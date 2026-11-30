@@ -22,6 +22,37 @@ enum SpotlightCategory: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+enum SpotlightProjectAction: String, Identifiable, Equatable {
+    case openInAbleton
+    case openInApp
+    case revealInFinder
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .openInAbleton: return "Open in Ableton Live"
+        case .openInApp: return "Open in App"
+        case .revealInFinder: return "Show in Finder"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .openInAbleton: return "pianokeys"
+        case .openInApp: return "macwindow"
+        case .revealInFinder: return "folder"
+        }
+    }
+
+    static func actions(for project: Project) -> [SpotlightProjectAction] {
+        if project.newestAbletonVersion != nil || project.isOffloaded {
+            return [.openInAbleton, .openInApp, .revealInFinder]
+        }
+        return [.openInApp, .revealInFinder]
+    }
+}
+
 enum SpotlightBuiltinDestination: String, Hashable {
     case library
     case listening
@@ -661,7 +692,7 @@ enum SpotlightSearchEngine {
             badge: isFav ? "★ Favourite" : (project.isOffloaded ? "Offloaded" : nil),
             iconName: "waveform",
             accentHex: "7EB1FF",
-            actionHint: "Open Project",
+            actionHint: "Open…",
             revealURL: project.folderURL,
             playableTrack: project.primaryTrack,
             playablePlaylist: nil,

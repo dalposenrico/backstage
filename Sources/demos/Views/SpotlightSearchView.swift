@@ -8,6 +8,7 @@ struct SpotlightSearchView: View {
     @EnvironmentObject private var hotkey: SpotlightHotkeyManager
     @FocusState private var isSearchFocused: Bool
     @State private var hoveredID: String?
+    @State private var hoveredAction: SpotlightProjectAction?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -137,41 +138,141 @@ struct SpotlightSearchView: View {
     // MARK: - Results List
 
     private var resultsArea: some View {
-        Group {
-            if controller.results.items.isEmpty {
-                emptyResultsView
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
-                            if controller.selectedCategory == .all {
-                                ForEach(controller.results.sections) { section in
-                                    sectionHeader(section.category)
-                                    ForEach(section.items) { item in
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if controller.results.items.isEmpty {
+                    emptyResultsView
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                if controller.selectedCategory == .all {
+                                    ForEach(controller.results.sections) { section in
+                                        sectionHeader(section.category)
+                                        ForEach(section.items) { item in
+                                            resultRow(for: item)
+                                        }
+                                    }
+                                } else {
+                                    ForEach(controller.results.items) { item in
                                         resultRow(for: item)
                                     }
                                 }
-                            } else {
-                                ForEach(controller.results.items) { item in
-                                    resultRow(for: item)
-                                }
                             }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                    }
-                    .onChange(of: controller.selectedIndex) { _, newIndex in
-                        if controller.results.items.indices.contains(newIndex) {
-                            let id = controller.results.items[newIndex].id
-                            withAnimation(.easeOut(duration: 0.1)) {
-                                proxy.scrollTo(id, anchor: .center)
+                        .onChange(of: controller.selectedIndex) { _, newIndex in
+                            if controller.results.items.indices.contains(newIndex) {
+                                let id = controller.results.items[newIndex].id
+                                withAnimation(.easeOut(duration: 0.1)) {
+                                    proxy.scrollTo(id, anchor: .center)
+                                }
                             }
                         }
                     }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if let project = controller.pendingActionProject, !controller.pendingActions.isEmpty {
+                Color.black.opacity(0.22)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        controller.dismissActionMenu()
+                    }
+
+                projectActionMenuCard(for: project)
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 10)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+            }
         }
+        .animation(.easeOut(duration: 0.12), value: controller.isActionMenuPresented)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func projectActionMenuCard(for project: Project) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "waveform")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.accent)
+                Text(project.name)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(.primaryText)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button {
+                    controller.dismissActionMenu()
+                } label: {
+                    Text("ESC")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundColor(.tertiaryText)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+
+            Divider().background(Color.divider)
+
+            VStack(spacing: 2) {
+                ForEach(Array(controller.pendingActions.enumerated()), id: \.element.id) { index, action in
+                    let isSelected = index == controller.selectedActionIndex
+                    let isHovered = hoveredAction == action
+
+                    Button {
+                        controller.selectedActionIndex = index
+                        controller.executeProjectAction(action, for: project)
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: action.iconName)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(isSelected ? .accent : .secondaryText)
+                                .frame(width: 18)
+
+                            Text(action.title)
+                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                                .foregroundColor(.primaryText)
+
+                            Spacer(minLength: 8)
+
+                            if isSelected {
+                                Text("↩")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundColor(.accent)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 34)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isSelected ? Color.selectedBg : (isHovered ? Color.hoverBg : Color.clear))
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { over in
+                        hoveredAction = over ? action : nil
+                    }
+                }
+            }
+            .padding(6)
+        }
+        .frame(width: 248)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.surfaceBg)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.subtleBorder, lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.45), radius: 16, x: 0, y: 8)
     }
 
     private func sectionHeader(_ category: SpotlightCategory) -> some View {
@@ -332,11 +433,17 @@ struct SpotlightSearchView: View {
 
     private var footerBar: some View {
         HStack(spacing: 14) {
-            footerHint(key: "↑↓", label: "Navigate")
-            footerHint(key: "↩", label: "Open")
-            footerHint(key: "⌥↩", label: "Play")
-            footerHint(key: "⌘↩", label: "Finder")
-            footerHint(key: "⇥", label: "Filter")
+            if controller.isActionMenuPresented {
+                footerHint(key: "↑↓", label: "Choose")
+                footerHint(key: "↩", label: "Confirm")
+                footerHint(key: "Esc", label: "Back")
+            } else {
+                footerHint(key: "↑↓", label: "Navigate")
+                footerHint(key: "↩", label: "Open")
+                footerHint(key: "⌥↩", label: "Play")
+                footerHint(key: "⌘↩", label: "Finder")
+                footerHint(key: "⇥", label: "Filter")
+            }
             Spacer()
             Button {
                 controller.onRequestDismiss?(false, false)

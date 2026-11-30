@@ -325,4 +325,62 @@ final class SpotlightSearchTests: XCTestCase {
             XCTFail("Expected playlist item")
         }
     }
+
+    func testProjectReturnOpensActionMenuWithAbletonDefaultAndArrowSelection() throws {
+        let ctx = makeFixtureContext()
+        let controller = SpotlightSearchController()
+        let appStore = AppStore()
+        controller.appStore = appStore
+
+        var openedAbletonProjects: [String] = []
+        var openedInAppProjects: [String] = []
+        var revealedURLs: [URL] = []
+        controller.openInAbletonAction = { project in
+            openedAbletonProjects.append(project.name)
+        }
+        controller.openProjectInAppAction = { project in
+            appStore.openProjectTab(project)
+            openedInAppProjects.append(project.name)
+        }
+        controller.revealInFinderAction = { url in
+            revealedURLs.append(url)
+        }
+        controller.onRequestDismiss = { _, _ in }
+
+        let projectResults = SpotlightSearchEngine.search(query: "Solar Drift", category: .projects, context: ctx)
+        let projectItem = try XCTUnwrap(projectResults.items.first)
+
+        // First Enter opens action menu defaulting to Open in Ableton Live
+        controller.execute(projectItem)
+        XCTAssertTrue(controller.isActionMenuPresented)
+        XCTAssertEqual(controller.pendingActions, [.openInAbleton, .openInApp, .revealInFinder])
+        XCTAssertEqual(controller.selectedActionIndex, 0)
+
+        // Second Enter (double-Enter) opens in Ableton Live
+        controller.executePendingAction()
+        XCTAssertFalse(controller.isActionMenuPresented)
+        XCTAssertEqual(openedAbletonProjects, ["Solar Drift"])
+
+        // Arrow down once -> Open in App
+        controller.execute(projectItem)
+        controller.moveActionSelection(delta: 1)
+        XCTAssertEqual(controller.pendingActions[controller.selectedActionIndex], .openInApp)
+        controller.executePendingAction()
+        XCTAssertEqual(openedInAppProjects, ["Solar Drift"])
+        XCTAssertEqual(appStore.activeWorkspaceSection, .project)
+        XCTAssertEqual(appStore.selectedProject?.name, "Solar Drift")
+
+        // Arrow down twice -> Show in Finder
+        controller.execute(projectItem)
+        controller.moveActionSelection(delta: 2)
+        XCTAssertEqual(controller.pendingActions[controller.selectedActionIndex], .revealInFinder)
+        controller.executePendingAction()
+        XCTAssertEqual(revealedURLs.last?.path, "/Music/Ableton/2026/Solar Drift")
+
+        // Escape dismisses back to search list
+        controller.execute(projectItem)
+        XCTAssertTrue(controller.isActionMenuPresented)
+        controller.dismissActionMenu()
+        XCTAssertFalse(controller.isActionMenuPresented)
+    }
 }
