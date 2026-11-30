@@ -335,6 +335,7 @@ final class SpotlightSearchTests: XCTestCase {
         var openedAbletonProjects: [String] = []
         var openedInAppProjects: [String] = []
         var revealedURLs: [URL] = []
+        var playedTracks: [String] = []
         controller.openInAbletonAction = { project in
             openedAbletonProjects.append(project.name)
         }
@@ -345,6 +346,9 @@ final class SpotlightSearchTests: XCTestCase {
         controller.revealInFinderAction = { url in
             revealedURLs.append(url)
         }
+        controller.playProjectTrackAction = { track, _ in
+            playedTracks.append(track.displayName)
+        }
         controller.onRequestDismiss = { _, _ in }
 
         let projectResults = SpotlightSearchEngine.search(query: "Solar Drift", category: .projects, context: ctx)
@@ -353,7 +357,7 @@ final class SpotlightSearchTests: XCTestCase {
         // First Enter opens action menu defaulting to Open in Ableton Live
         controller.execute(projectItem)
         XCTAssertTrue(controller.isActionMenuPresented)
-        XCTAssertEqual(controller.pendingActions, [.openInAbleton, .openInApp, .revealInFinder])
+        XCTAssertEqual(controller.pendingActions, [.openInAbleton, .openInApp, .revealInFinder, .play])
         XCTAssertEqual(controller.selectedActionIndex, 0)
 
         // Second Enter (double-Enter) opens in Ableton Live
@@ -377,11 +381,83 @@ final class SpotlightSearchTests: XCTestCase {
         controller.executePendingAction()
         XCTAssertEqual(revealedURLs.last?.path, "/Music/Ableton/2026/Solar Drift")
 
+        // Arrow down three times -> Play
+        controller.execute(projectItem)
+        controller.moveActionSelection(delta: 3)
+        XCTAssertEqual(controller.pendingActions[controller.selectedActionIndex], .play)
+        controller.executePendingAction()
+        XCTAssertEqual(playedTracks.count, 1)
+
         // Escape dismisses back to search list
         controller.execute(projectItem)
         XCTAssertTrue(controller.isActionMenuPresented)
         controller.dismissActionMenu()
         XCTAssertFalse(controller.isActionMenuPresented)
+    }
+
+    func testProjectActionMenuNumberKeysAndDisabledPlayWhenNoOutput() {
+        let now = Date()
+        let folder = URL(fileURLWithPath: "/Music/Ableton/2026/Dry Sketch", isDirectory: true)
+        let als = AbletonVersion(
+            url: folder.appendingPathComponent("Dry Sketch.als"),
+            modificationDate: now,
+            creationDate: now
+        )
+        let silentProject = Project(
+            name: "Dry Sketch",
+            folderURL: folder,
+            tracks: [],
+            versions: [als],
+            creationDate: now,
+            tags: [],
+            bpm: 120,
+            plugins: [],
+            activity: ProjectActivity(),
+            latestModification: now
+        )
+
+        let controller = SpotlightSearchController()
+        var openedAbleton: [String] = []
+        var openedInApp: [String] = []
+        var revealed: [URL] = []
+        var played: [String] = []
+        controller.openInAbletonAction = { openedAbleton.append($0.name) }
+        controller.openProjectInAppAction = { openedInApp.append($0.name) }
+        controller.revealInFinderAction = { revealed.append($0) }
+        controller.playProjectTrackAction = { track, _ in played.append(track.displayName) }
+        controller.onRequestDismiss = { _, _ in }
+
+        controller.presentActionMenu(for: silentProject)
+        XCTAssertEqual(controller.pendingActions, [.openInAbleton, .openInApp, .revealInFinder, .play])
+        XCTAssertFalse(SpotlightProjectAction.play.isEnabled(for: silentProject))
+        XCTAssertEqual(SpotlightProjectAction.play.subtitle(for: silentProject), "Can't play — no audio output")
+
+        // Arrow navigation skips the disabled Play action
+        controller.moveActionSelection(delta: 3)
+        XCTAssertEqual(controller.pendingActions[controller.selectedActionIndex], .openInAbleton)
+        controller.moveActionSelection(delta: -1)
+        XCTAssertEqual(controller.pendingActions[controller.selectedActionIndex], .revealInFinder)
+
+        // Pressing 4 on disabled Play handles key without dismissing or playing
+        XCTAssertTrue(controller.triggerAction(atOneBasedIndex: 4))
+        XCTAssertTrue(controller.isActionMenuPresented)
+        XCTAssertTrue(played.isEmpty)
+
+        // Out-of-bounds digit is ignored
+        XCTAssertFalse(controller.triggerAction(atOneBasedIndex: 5))
+
+        // Pressing 1, 2, 3 triggers the corresponding options directly
+        XCTAssertTrue(controller.triggerAction(atOneBasedIndex: 1))
+        XCTAssertFalse(controller.isActionMenuPresented)
+        XCTAssertEqual(openedAbleton, ["Dry Sketch"])
+
+        controller.presentActionMenu(for: silentProject)
+        XCTAssertTrue(controller.triggerAction(atOneBasedIndex: 2))
+        XCTAssertEqual(openedInApp, ["Dry Sketch"])
+
+        controller.presentActionMenu(for: silentProject)
+        XCTAssertTrue(controller.triggerAction(atOneBasedIndex: 3))
+        XCTAssertEqual(revealed.last?.path, folder.path)
     }
 
     func testSearchQueryCategoryAndSelectionPersistAcrossReopens() {

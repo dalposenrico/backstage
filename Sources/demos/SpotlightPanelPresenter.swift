@@ -77,6 +77,10 @@ final class SpotlightSearchController: ObservableObject {
     lazy var openProjectInAppAction: ((Project) -> Void) = { [weak self] project in
         self?.appStore?.openInMainWindow(project)
     }
+    lazy var playProjectTrackAction: ((Track, Project) -> Void) = { [weak self] track, project in
+        self?.appStore?.selectedProject = project
+        self?.appStore?.playTrack(track)
+    }
     var onRequestDismiss: ((_ restorePreviousApp: Bool, _ immediate: Bool) -> Void)?
     var onContentSizeHintChanged: (() -> Void)?
     var revealInFinderAction: ((URL) -> Void) = { url in
@@ -134,7 +138,7 @@ final class SpotlightSearchController: ObservableObject {
         let actions = SpotlightProjectAction.actions(for: project)
         pendingActionProject = project
         pendingActions = actions
-        selectedActionIndex = 0
+        selectedActionIndex = actions.firstIndex(where: { $0.isEnabled(for: project) }) ?? 0
         onContentSizeHintChanged?()
     }
 
@@ -148,11 +152,24 @@ final class SpotlightSearchController: ObservableObject {
 
     func moveActionSelection(delta: Int) {
         let count = pendingActions.count
-        guard count > 0 else {
-            selectedActionIndex = 0
+        guard count > 0, delta != 0 else {
+            if count == 0 { selectedActionIndex = 0 }
             return
         }
-        selectedActionIndex = (selectedActionIndex + delta + count) % count
+        guard let project = pendingActionProject else {
+            selectedActionIndex = ((selectedActionIndex + delta) % count + count) % count
+            return
+        }
+        let step = delta > 0 ? 1 : -1
+        for _ in 0..<abs(delta) {
+            for offset in 1...count {
+                let candidate = ((selectedActionIndex + step * offset) % count + count) % count
+                if pendingActions[candidate].isEnabled(for: project) {
+                    selectedActionIndex = candidate
+                    break
+                }
+            }
+        }
     }
 
     func executePendingAction() {
@@ -161,7 +178,22 @@ final class SpotlightSearchController: ObservableObject {
         executeProjectAction(pendingActions[selectedActionIndex], for: project)
     }
 
+    @discardableResult
+    func triggerAction(atOneBasedIndex number: Int) -> Bool {
+        let index = number - 1
+        guard let project = pendingActionProject,
+              pendingActions.indices.contains(index) else { return false }
+        let action = pendingActions[index]
+        if action.isEnabled(for: project) {
+            selectedActionIndex = index
+            executeProjectAction(action, for: project)
+        }
+        return true
+    }
+
     func executeProjectAction(_ action: SpotlightProjectAction, for project: Project) {
+        guard action.isEnabled(for: project) else { return }
+
         pendingActionProject = nil
         pendingActions = []
         selectedActionIndex = 0
@@ -181,6 +213,11 @@ final class SpotlightSearchController: ObservableObject {
         case .revealInFinder:
             onRequestDismiss?(false, true)
             revealInFinderAction(project.folderURL)
+
+        case .play:
+            guard let track = project.primaryTrack else { return }
+            onRequestDismiss?(false, false)
+            playProjectTrackAction(track, project)
         }
     }
 
@@ -610,7 +647,7 @@ final class SpotlightPanelPresenter: NSObject {
     private func desiredPanelHeight() -> CGFloat {
         let count = controller.results.items.count
         let sectionCount = controller.results.sections.count
-        let minRequired: CGFloat = controller.isActionMenuPresented ? 310 : 220
+        let minRequired: CGFloat = controller.isActionMenuPresented ? 372 : 220
         if count == 0 {
             return max(192, minRequired)
         }
@@ -699,6 +736,12 @@ final class SpotlightPanelPresenter: NSObject {
 
             default:
                 if self.controller.isActionMenuPresented && flags.isEmpty {
+                    if let chars = event.charactersIgnoringModifiers,
+                       chars.count == 1,
+                       let digit = Int(chars),
+                       self.controller.triggerAction(atOneBasedIndex: digit) {
+                        return nil
+                    }
                     self.controller.dismissActionMenu()
                 }
                 break
@@ -707,6 +750,9 @@ final class SpotlightPanelPresenter: NSObject {
             if flags == .command, let chars = event.charactersIgnoringModifiers, let num = Int(chars) {
                 let all = SpotlightCategory.allCases
                 if (1...all.count).contains(num) {
+                    if self.controller.isActionMenuPresented {
+                        self.controller.dismissActionMenu()
+                    }
                     self.controller.selectedCategory = all[num - 1]
                     return nil
                 }

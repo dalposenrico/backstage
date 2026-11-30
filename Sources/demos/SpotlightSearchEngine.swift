@@ -26,6 +26,7 @@ enum SpotlightProjectAction: String, Identifiable, Equatable {
     case openInAbleton
     case openInApp
     case revealInFinder
+    case play
 
     var id: String { rawValue }
 
@@ -34,6 +35,7 @@ enum SpotlightProjectAction: String, Identifiable, Equatable {
         case .openInAbleton: return "Open in Ableton Live"
         case .openInApp: return "Open in App"
         case .revealInFinder: return "Show in Finder"
+        case .play: return "Play"
         }
     }
 
@@ -42,14 +44,39 @@ enum SpotlightProjectAction: String, Identifiable, Equatable {
         case .openInAbleton: return "pianokeys"
         case .openInApp: return "macwindow"
         case .revealInFinder: return "folder"
+        case .play: return "play.fill"
         }
+    }
+
+    func displayIconName(for project: Project) -> String {
+        if self == .play && !isEnabled(for: project) {
+            return "speaker.slash"
+        }
+        return iconName
+    }
+
+    func isEnabled(for project: Project) -> Bool {
+        switch self {
+        case .openInAbleton, .openInApp, .revealInFinder:
+            return true
+        case .play:
+            return project.primaryTrack != nil
+        }
+    }
+
+    func subtitle(for project: Project) -> String? {
+        guard self == .play else { return nil }
+        if let track = project.primaryTrack {
+            return track.displayName
+        }
+        return "Can't play — no audio output"
     }
 
     static func actions(for project: Project) -> [SpotlightProjectAction] {
         if project.newestAbletonVersion != nil || project.isOffloaded {
-            return [.openInAbleton, .openInApp, .revealInFinder]
+            return [.openInAbleton, .openInApp, .revealInFinder, .play]
         }
-        return [.openInApp, .revealInFinder]
+        return [.openInApp, .revealInFinder, .play]
     }
 }
 

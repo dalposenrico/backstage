@@ -228,51 +228,77 @@ struct SpotlightSearchView: View {
 
             VStack(spacing: 2) {
                 ForEach(Array(controller.pendingActions.enumerated()), id: \.element.id) { index, action in
-                    let isSelected = index == controller.selectedActionIndex
-                    let isHovered = hoveredAction == action
+                    let isEnabled = action.isEnabled(for: project)
+                    let isSelected = isEnabled && index == controller.selectedActionIndex
+                    let isHovered = isEnabled && hoveredAction == action
+                    let subtitle = action.subtitle(for: project)
 
                     Button {
+                        guard isEnabled else { return }
                         controller.selectedActionIndex = index
                         controller.executeProjectAction(action, for: project)
                     } label: {
                         HStack(spacing: 9) {
-                            Image(systemName: action.iconName)
+                            Image(systemName: action.displayIconName(for: project))
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(isSelected ? .accent : .secondaryText)
+                                .foregroundColor(isEnabled ? (isSelected ? .accent : .secondaryText) : .tertiaryText)
                                 .frame(width: 18)
 
-                            Text(action.title)
-                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                                .foregroundColor(.primaryText)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(action.title)
+                                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                                    .foregroundColor(isEnabled ? .primaryText : .tertiaryText)
+
+                                if let subtitle, !subtitle.isEmpty {
+                                    Text(subtitle)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundColor(isEnabled ? .secondaryText : .tertiaryText)
+                                        .lineLimit(1)
+                                }
+                            }
 
                             Spacer(minLength: 8)
 
-                            if isSelected {
-                                Text("↩")
+                            HStack(spacing: 4) {
+                                if isSelected {
+                                    Text("↩")
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                        .foregroundColor(.accent)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(Color.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                }
+
+                                Text("\(index + 1)")
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundColor(.accent)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 2)
-                                    .background(Color.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                    .foregroundColor(isEnabled ? (isSelected ? .accent : .secondaryText) : .tertiaryText)
+                                    .frame(width: 18, height: 18)
+                                    .background(
+                                        (isSelected ? Color.accent.opacity(0.14) : Color.elevatedBg),
+                                        in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    )
                             }
                         }
                         .padding(.horizontal, 10)
-                        .frame(height: 34)
+                        .padding(.vertical, subtitle == nil ? 0 : 6)
+                        .frame(minHeight: 34)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .fill(isSelected ? Color.selectedBg : (isHovered ? Color.hoverBg : Color.clear))
                         )
                         .contentShape(Rectangle())
+                        .opacity(isEnabled ? 1.0 : 0.55)
                     }
                     .buttonStyle(.plain)
+                    .disabled(!isEnabled)
                     .onHover { over in
-                        hoveredAction = over ? action : nil
+                        hoveredAction = (over && isEnabled) ? action : nil
                     }
                 }
             }
             .padding(6)
         }
-        .frame(width: 248)
+        .frame(width: 280)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.surfaceBg)
@@ -444,6 +470,7 @@ struct SpotlightSearchView: View {
         HStack(spacing: 14) {
             if controller.isActionMenuPresented {
                 footerHint(key: "↑↓", label: "Choose")
+                footerHint(key: "1–\(controller.pendingActions.count)", label: "Pick")
                 footerHint(key: "↩", label: "Confirm")
                 footerHint(key: "Esc", label: "Back")
             } else {
