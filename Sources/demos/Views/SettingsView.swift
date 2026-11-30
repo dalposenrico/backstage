@@ -28,6 +28,7 @@ struct SettingsView: View {
     @EnvironmentObject var dragScroll: AbletonDragScrollManager
     @EnvironmentObject var launcherStore: QuickLauncherStore
     @EnvironmentObject var pluginCloser: PluginCloserManager
+    @EnvironmentObject var artworkStore: ProjectArtworkStore
 
     @ObservedObject private var clientManager = ClientWorkManager.shared
     @StateObject private var launchAtLogin = LaunchAtLoginManager()
@@ -598,6 +599,26 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             } header: {
                 Label("Music Streaming Accounts", systemImage: "person.crop.circle")
+                    .font(.headline)
+            }
+
+            Section {
+                HStack(spacing: 8) {
+                    SecureField("Unsplash Access Key (Client-ID)", text: $artworkStore.unsplashAccessKey)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Get Key ↗") {
+                        if let url = URL(string: "https://unsplash.com/oauth/applications") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .controlSize(.small)
+                }
+
+                Text("Stored locally on your Mac for searching Unsplash photos in Project & Listening cover pickers.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Label("Unsplash Cover Search", systemImage: "photo.on.rectangle.angled")
                     .font(.headline)
             }
         }

@@ -563,8 +563,17 @@ final class ListeningStore: ObservableObject {
         persist()
     }
 
-    func setPlaylistArtwork(from image: OpenverseImage, for playlistID: UUID) async throws {
-        guard let remoteURL = image.url ?? image.thumbnail else { throw URLError(.badURL) }
+    func setPlaylistArtwork(
+        from image: ArtworkSearchResult,
+        projectArtworkStore: ProjectArtworkStore? = nil,
+        for playlistID: UUID
+    ) async throws {
+        guard let remoteURL = image.imageURL ?? image.thumbnailURL else { throw URLError(.badURL) }
+        projectArtworkStore?.trackUnsplashDownloadIfNeeded(for: image)
+        try await setPlaylistArtwork(fromRemoteURL: remoteURL, for: playlistID)
+    }
+
+    func setPlaylistArtwork(fromRemoteURL remoteURL: URL, for playlistID: UUID) async throws {
         let (temporaryURL, _) = try await URLSession.shared.download(from: remoteURL)
         defer { try? FileManager.default.removeItem(at: temporaryURL) }
         try setPlaylistArtworkImage(from: temporaryURL, for: playlistID)

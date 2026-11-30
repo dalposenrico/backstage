@@ -313,6 +313,7 @@ struct demosApp: App {
                 .environmentObject(launcherStore)
                 .environmentObject(pluginCloser)
                 .environmentObject(listeningStore)
+                .environmentObject(projectArtwork)
         }
 
         // MARK: - Menu bar extra

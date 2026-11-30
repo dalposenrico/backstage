@@ -86,14 +86,8 @@ struct ArtworkPickerView: View {
             }
             .padding(18)
 
-            HStack(spacing: 8) {
-                TextField("Search open photography…", text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { Task { await artworkStore.search(query) } }
-                Button("Search") { Task { await artworkStore.search(query) } }
-                    .buttonStyle(.borderedProminent)
-            }
-            .padding(.horizontal, 18)
+            ArtworkSearchSourceControls(query: $query)
+                .padding(.horizontal, 18)
 
             if artworkStore.imageURL(for: project) != nil {
                 HStack(spacing: 14) {
@@ -171,56 +165,24 @@ struct ArtworkPickerView: View {
                 .padding(.bottom, 10)
             }
 
-            if artworkStore.isSearching {
-                Spacer(); ProgressView("Finding artwork…"); Spacer()
-            } else if let error = artworkStore.searchError {
-                Spacer(); Text(error).foregroundColor(.secondaryText); Spacer()
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 10)], spacing: 10) {
-                        ForEach(artworkStore.searchResults) { item in
-                            Button {
-                                savingID = item.id
-                                Task {
-                                    try? await artworkStore.select(item, for: project)
-                                    savingID = nil
-                                }
-                            } label: {
-                                ZStack(alignment: .bottomLeading) {
-                                    AsyncImage(url: item.thumbnail) { phase in
-                                        if let image = phase.image {
-                                            image
-                                                .resizable()
-                                                .scaledToFill()
-                                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                        }
-                                        else { Color.hoverBg.overlay { ProgressView().controlSize(.small) } }
-                                    }
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .clipped()
-                                    LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .center, endPoint: .bottom)
-                                    Text(item.creator.map { "Photo by \($0)" } ?? "Openverse photo")
-                                        .font(.system(size: 9, weight: .medium))
-                                        .foregroundColor(.white)
-                                        .lineLimit(1)
-                                        .padding(8)
-                                    if savingID == item.id { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-                                }
-                                .aspectRatio(1, contentMode: .fit)
-                                .frame(maxWidth: .infinity)
-                                .clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                            }
-                            .buttonStyle(.plain)
-                            .help([item.title, item.license?.uppercased()].compactMap { $0 }.joined(separator: " · "))
-                        }
-                    }
-                    .padding(16)
+            ArtworkSearchResultsView(
+                query: $query,
+                savingID: $savingID,
+                minimumCardWidth: 145,
+                maxResults: 20,
+                onSelect: { item in
+                    try await artworkStore.select(item, for: project)
+                },
+                onSelectURL: { url in
+                    try await artworkStore.selectImageURL(url, for: project)
                 }
-            }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             HStack {
-                Text("Openly licensed images via Openverse · creator and license are saved with your choice")
+                Text(artworkStore.searchProvider == .unsplash
+                     ? "Photos via Unsplash · creator attribution saved with your choice"
+                     : "Openly licensed images via Openverse · creator and license are saved with your choice")
                     .font(.system(size: 10)).foregroundColor(.tertiaryText)
                 Spacer()
             }
@@ -229,6 +191,249 @@ struct ArtworkPickerView: View {
         }
         .frame(width: 760, height: 620)
         .background(Color.appBg)
-        .task { if artworkStore.searchResults.isEmpty { await artworkStore.search(query) } }
+        .task { if artworkStore.searchResults.isEmpty && !artworkStore.needsUnsplashKey { await artworkStore.search(query) } }
+    }
+}
+
+struct ArtworkSearchSourceControls: View {
+    @Binding var query: String
+    @EnvironmentObject var artworkStore: ProjectArtworkStore
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("Source", selection: Binding(
+                get: { artworkStore.searchProvider },
+                set: { newProvider in
+                    guard artworkStore.searchProvider != newProvider else { return }
+                    artworkStore.searchProvider = newProvider
+                    artworkStore.searchResults = []
+                    artworkStore.searchError = nil
+                    if !artworkStore.needsUnsplashKey {
+                        Task { await artworkStore.search(query, provider: newProvider) }
+                    }
+                }
+            )) {
+                ForEach(ArtworkSearchProvider.allCases) { provider in
+                    Text(provider.rawValue).tag(provider)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 170)
+
+            TextField(
+                artworkStore.searchProvider == .unsplash ? "Search Unsplash photos…" : "Search open photography…",
+                text: $query
+            )
+            .textFieldStyle(.roundedBorder)
+            .onSubmit { Task { await artworkStore.search(query) } }
+
+            Button("Search") { Task { await artworkStore.search(query) } }
+                .buttonStyle(.borderedProminent)
+                .disabled(artworkStore.needsUnsplashKey)
+        }
+    }
+}
+
+struct ArtworkSearchResultsView: View {
+    @Binding var query: String
+    @Binding var savingID: String?
+    var minimumCardWidth: CGFloat = 135
+    var maxResults: Int = 20
+    let onSelect: (ArtworkSearchResult) async throws -> Void
+    let onSelectURL: (URL) async throws -> Void
+
+    @EnvironmentObject var artworkStore: ProjectArtworkStore
+    @State private var unsplashKeyDraft = ""
+    @State private var pasteURLDraft = ""
+    @State private var isSavingURL = false
+    @State private var urlError: String?
+    @State private var showKeyEditor = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if artworkStore.needsUnsplashKey || showKeyEditor {
+                unsplashSetupCard
+            }
+
+            if !artworkStore.needsUnsplashKey {
+                if artworkStore.isSearching {
+                    Spacer()
+                    ProgressView("Searching \(artworkStore.searchProvider.rawValue)…")
+                        .frame(maxWidth: .infinity)
+                    Spacer()
+                } else if let error = artworkStore.searchError {
+                    VStack(spacing: 10) {
+                        Text(error)
+                            .font(.system(size: 12))
+                            .foregroundColor(.secondaryText)
+                            .multilineTextAlignment(.center)
+                        if artworkStore.searchProvider == .unsplash {
+                            Button("Update Unsplash Key") {
+                                unsplashKeyDraft = artworkStore.unsplashAccessKey
+                                showKeyEditor = true
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(16)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if artworkStore.searchProvider == .unsplash {
+                                HStack {
+                                    Text("Showing Unsplash results")
+                                        .font(.system(size: 10.5))
+                                        .foregroundColor(.tertiaryText)
+                                    Spacer()
+                                    Button("API Key") {
+                                        unsplashKeyDraft = artworkStore.unsplashAccessKey
+                                        showKeyEditor.toggle()
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundColor(.secondaryText)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.top, 4)
+                            }
+
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumCardWidth), spacing: 10)], spacing: 10) {
+                                ForEach(Array(artworkStore.searchResults.prefix(maxResults))) { item in
+                                    Button {
+                                        savingID = item.id
+                                        Task {
+                                            try? await onSelect(item)
+                                            savingID = nil
+                                        }
+                                    } label: {
+                                        ZStack(alignment: .bottomLeading) {
+                                            AsyncImage(url: item.thumbnailURL) { phase in
+                                                if let image = phase.image {
+                                                    image
+                                                        .resizable()
+                                                        .scaledToFill()
+                                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                                } else {
+                                                    Color.hoverBg.overlay { ProgressView().controlSize(.small) }
+                                                }
+                                            }
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                            .clipped()
+
+                                            LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .center, endPoint: .bottom)
+
+                                            Text(item.creator.map { "Photo by \($0)" } ?? "\(item.provider.rawValue) photo")
+                                                .font(.system(size: 9, weight: .medium))
+                                                .foregroundColor(.white)
+                                                .lineLimit(1)
+                                                .padding(8)
+
+                                            if savingID == item.id {
+                                                Color.black.opacity(0.45)
+                                                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                                            }
+                                        }
+                                        .aspectRatio(1, contentMode: .fit)
+                                        .frame(maxWidth: .infinity)
+                                        .clipped()
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help([item.title, item.license].compactMap { $0 }.joined(separator: " · "))
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 16)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var unsplashSetupCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Connect Unsplash")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.primaryText)
+                    Text("Paste your free Unsplash Access Key to search Unsplash directly, or paste an image URL below.")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondaryText)
+                }
+                Spacer()
+                Button("Get Free Key ↗") {
+                    if let url = URL(string: "https://unsplash.com/oauth/applications") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            HStack(spacing: 8) {
+                SecureField("Unsplash Access Key (Client-ID)…", text: $unsplashKeyDraft)
+                    .textFieldStyle(.roundedBorder)
+                Button("Save & Search") {
+                    let trimmed = unsplashKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    artworkStore.unsplashAccessKey = trimmed
+                    showKeyEditor = false
+                    if !trimmed.isEmpty {
+                        Task { await artworkStore.search(query, provider: .unsplash) }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(unsplashKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            Divider().background(Color.divider)
+
+            HStack(spacing: 8) {
+                TextField("Or paste direct image URL (https://images.unsplash.com/…)", text: $pasteURLDraft)
+                    .textFieldStyle(.roundedBorder)
+                Button(isSavingURL ? "Saving…" : "Use URL") {
+                    guard let url = URL(string: pasteURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)),
+                          url.scheme?.hasPrefix("http") == true else {
+                        urlError = "Enter a valid http(s) image URL."
+                        return
+                    }
+                    urlError = nil
+                    isSavingURL = true
+                    Task {
+                        do {
+                            try await onSelectURL(url)
+                            pasteURLDraft = ""
+                        } catch {
+                            urlError = "Couldn't load an image from that URL."
+                        }
+                        isSavingURL = false
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isSavingURL || pasteURLDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if let urlError {
+                Text(urlError)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.orange)
+            }
+        }
+        .padding(14)
+        .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.subtleBorder, lineWidth: 0.8))
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .onAppear {
+            if unsplashKeyDraft.isEmpty {
+                unsplashKeyDraft = artworkStore.unsplashAccessKey
+            }
+        }
     }
 }

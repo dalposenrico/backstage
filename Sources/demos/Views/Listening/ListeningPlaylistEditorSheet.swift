@@ -24,9 +24,9 @@ struct ListeningPlaylistEditorSheet: View {
     @State private var name: String = ""
     @State private var subtitle: String = ""
     @State private var selectedGradientID: String = ListeningGradientPreset.presets[0].id
-    @State private var showOpenverseSearch = false
-    @State private var openverseQuery = "moody abstract"
-    @State private var savingOpenverseID: String?
+    @State private var showCoverSearch = false
+    @State private var coverQuery = "moody abstract"
+    @State private var savingResultID: String?
 
     private var editingPlaylist: ListeningPlaylist? {
         if case .edit(let original) = mode {
@@ -166,12 +166,12 @@ struct ListeningPlaylistEditorSheet: View {
                                 .buttonStyle(.bordered)
 
                                 Button {
-                                    showOpenverseSearch.toggle()
-                                    if showOpenverseSearch && projectArtworkStore.searchResults.isEmpty {
-                                        Task { await projectArtworkStore.search(openverseQuery) }
+                                    showCoverSearch.toggle()
+                                    if showCoverSearch && projectArtworkStore.searchResults.isEmpty && !projectArtworkStore.needsUnsplashKey {
+                                        Task { await projectArtworkStore.search(coverQuery) }
                                     }
                                 } label: {
-                                    Label(showOpenverseSearch ? "Hide Cover Search" : "Search Openverse…", systemImage: "magnifyingglass")
+                                    Label(showCoverSearch ? "Hide Cover Search" : "Unsplash & Openverse…", systemImage: "magnifyingglass")
                                 }
                                 .buttonStyle(.bordered)
 
@@ -240,58 +240,27 @@ struct ListeningPlaylistEditorSheet: View {
                                 }
                             }
 
-                            if showOpenverseSearch {
+                            if showCoverSearch {
                                 VStack(alignment: .leading, spacing: 10) {
-                                    HStack(spacing: 8) {
-                                        TextField("Search Openverse artwork…", text: $openverseQuery)
-                                            .textFieldStyle(.roundedBorder)
-                                            .onSubmit { Task { await projectArtworkStore.search(openverseQuery) } }
-                                        Button("Search") {
-                                            Task { await projectArtworkStore.search(openverseQuery) }
-                                        }
-                                        .buttonStyle(.borderedProminent)
-                                    }
+                                    ArtworkSearchSourceControls(query: $coverQuery)
 
-                                    if projectArtworkStore.isSearching {
-                                        ProgressView("Searching Openverse…")
-                                            .frame(maxWidth: .infinity, minHeight: 100)
-                                    } else if let error = projectArtworkStore.searchError {
-                                        Text(error)
-                                            .font(.system(size: 11))
-                                            .foregroundColor(.secondaryText)
-                                    } else {
-                                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
-                                            ForEach(projectArtworkStore.searchResults.prefix(12)) { item in
-                                                Button {
-                                                    savingOpenverseID = item.id
-                                                    Task {
-                                                        try? await listeningStore.setPlaylistArtwork(from: item, for: playlist.id)
-                                                        savingOpenverseID = nil
-                                                    }
-                                                } label: {
-                                                    ZStack {
-                                                        AsyncImage(url: item.thumbnail) { phase in
-                                                            if let image = phase.image {
-                                                                image.resizable().scaledToFill()
-                                                            } else {
-                                                                Color.hoverBg
-                                                            }
-                                                        }
-                                                        .aspectRatio(1, contentMode: .fit)
-                                                        .clipped()
-                                                        .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                                                        if savingOpenverseID == item.id {
-                                                            Color.black.opacity(0.45)
-                                                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                                            ProgressView().controlSize(.small)
-                                                        }
-                                                    }
-                                                }
-                                                .buttonStyle(.plain)
-                                            }
+                                    ArtworkSearchResultsView(
+                                        query: $coverQuery,
+                                        savingID: $savingResultID,
+                                        minimumCardWidth: 110,
+                                        maxResults: 12,
+                                        onSelect: { item in
+                                            try await listeningStore.setPlaylistArtwork(
+                                                from: item,
+                                                projectArtworkStore: projectArtworkStore,
+                                                for: playlist.id
+                                            )
+                                        },
+                                        onSelectURL: { url in
+                                            try await listeningStore.setPlaylistArtwork(fromRemoteURL: url, for: playlist.id)
                                         }
-                                    }
+                                    )
+                                    .frame(minHeight: 230, maxHeight: 280)
                                 }
                                 .padding(.top, 4)
                             }
