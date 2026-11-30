@@ -108,20 +108,24 @@ struct FavouritesMenuView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            content
-            Divider()
-            if store.audioPlayer.currentTrack != nil { nowPlaying }
-            footer
-        }
-        .frame(width: 420, height: 520)
-        .background(.regularMaterial)
-        .task {
-            while !Task.isCancelled {
-                await store.scan()
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
+        Group {
+            if settings.isMenuBarExtraEnabled {
+                VStack(spacing: 0) {
+                    header
+                    Divider()
+                    content
+                    Divider()
+                    if store.audioPlayer.currentTrack != nil { nowPlaying }
+                    footer
+                }
+                .frame(width: 420, height: 520)
+                .background(.regularMaterial)
+                .task {
+                    while !Task.isCancelled && settings.isMenuBarExtraEnabled {
+                        await store.scan()
+                        try? await Task.sleep(nanoseconds: 15_000_000_000)
+                    }
+                }
             }
         }
     }

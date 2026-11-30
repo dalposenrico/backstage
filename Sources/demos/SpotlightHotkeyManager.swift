@@ -25,7 +25,7 @@ final class SpotlightHotkeyManager: ObservableObject {
             defaults.set(isEnabled, forKey: Self.enabledDefaultsKey)
             reinstallHotkeys()
             if !isEnabled && defaults === UserDefaults.standard {
-                SpotlightPanelPresenter.shared.hide(restorePreviousApp: false, immediate: true)
+                SpotlightPanelPresenter.shared.deactivate()
             }
         }
     }
@@ -106,6 +106,10 @@ final class SpotlightHotkeyManager: ObservableObject {
         if let carbonHotKeyRef { UnregisterEventHotKey(carbonHotKeyRef) }
         if let carbonEventHandlerRef { RemoveEventHandler(carbonEventHandlerRef) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+    }
+
+    var hasActiveHotkeys: Bool {
+        carbonHotKeyRef != nil || localMonitor != nil
     }
 
     var shortcutDisplayString: String {

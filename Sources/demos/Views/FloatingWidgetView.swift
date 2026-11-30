@@ -76,47 +76,54 @@ struct FloatingWidgetView: View {
 
     var body: some View {
         Group {
-            if settings.isFloatingWidgetCollapsed {
-                collapsedPetPuck
+            if settings.isFloatingWidgetActive {
+                Group {
+                    if settings.isFloatingWidgetCollapsed {
+                        collapsedPetPuck
+                    } else {
+                        expandedHudView
+                    }
+                }
+                .preferredColorScheme(.dark)
+                .background(Color.clear)
+                .ignoresSafeArea()
+                .onAppear {
+                    WindowPresenter.configureFloatingWidget(
+                        pinned: true,
+                        collapsed: settings.isFloatingWidgetCollapsed,
+                        puckSize: settings.petPuckSize.dimension,
+                        targetWidth: currentPuckWidth,
+                        targetHeight: currentPuckHeight
+                    )
+                    if settings.isFloatingWidgetCollapsed {
+                        updateCollapsedWindowSize(animated: false)
+                    } else {
+                        isContentReady = true
+                        QuickLauncherPanelPresenter.shared.hide()
+                    }
+                }
+                .onChange(of: settings.showAppIconOnPuck) {
+                    updateCollapsedWindowSize(animated: true)
+                }
+                .onChange(of: settings.isFloatingWidgetDockedAsCube) {
+                    updateCollapsedWindowSize(animated: true)
+                }
+                .onChange(of: settings.petPuckSize) {
+                    updateCollapsedWindowSize(animated: true)
+                }
+                .onChange(of: store.currentOpenProject) {
+                    updateCollapsedWindowSize(animated: true)
+                }
+                .onChange(of: store.openingAbletonProject) {
+                    updateCollapsedWindowSize(animated: true)
+                }
+                .onChange(of: activeProjectPhase) {
+                    updateCollapsedWindowSize(animated: true)
+                }
             } else {
-                expandedHudView
+                Color.clear
+                    .frame(width: 1, height: 1)
             }
-        }
-        .preferredColorScheme(.dark)
-        .background(Color.clear)
-        .ignoresSafeArea()
-        .onAppear {
-            WindowPresenter.configureFloatingWidget(
-                pinned: true,
-                collapsed: settings.isFloatingWidgetCollapsed,
-                puckSize: settings.petPuckSize.dimension,
-                targetWidth: currentPuckWidth,
-                targetHeight: currentPuckHeight
-            )
-            if settings.isFloatingWidgetCollapsed {
-                updateCollapsedWindowSize(animated: false)
-            } else {
-                isContentReady = true
-                QuickLauncherPanelPresenter.shared.hide()
-            }
-        }
-        .onChange(of: settings.showAppIconOnPuck) {
-            updateCollapsedWindowSize(animated: true)
-        }
-        .onChange(of: settings.isFloatingWidgetDockedAsCube) {
-            updateCollapsedWindowSize(animated: true)
-        }
-        .onChange(of: settings.petPuckSize) {
-            updateCollapsedWindowSize(animated: true)
-        }
-        .onChange(of: store.currentOpenProject) {
-            updateCollapsedWindowSize(animated: true)
-        }
-        .onChange(of: store.openingAbletonProject) {
-            updateCollapsedWindowSize(animated: true)
-        }
-        .onChange(of: activeProjectPhase) {
-            updateCollapsedWindowSize(animated: true)
         }
     }
 

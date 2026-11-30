@@ -454,6 +454,22 @@ final class SpotlightPanelPresenter: NSObject {
         panel?.isVisible ?? false
     }
 
+    var hasLoadedPanel: Bool {
+        panel != nil
+    }
+
+    func deactivate() {
+        removeMonitors()
+        previousFrontmostApp = nil
+        controller.dismissActionMenu()
+        if let panel {
+            panel.orderOut(nil)
+            panel.contentView = nil
+            panel.close()
+            self.panel = nil
+        }
+    }
+
     func registerSceneActions(
         openWindow: @escaping (String) -> Void,
         openSettings: @escaping () -> Void

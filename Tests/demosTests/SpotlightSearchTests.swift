@@ -402,4 +402,21 @@ final class SpotlightSearchTests: XCTestCase {
         XCTAssertEqual(reloaded.query, "Solar")
         XCTAssertEqual(reloaded.selectedCategory, .projects)
     }
+
+    func testDeactivatingSpotlightUnregistersHotkeysAndTearsDownPanel() {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+        let manager = SpotlightHotkeyManager(defaults: defaults, installMonitors: true)
+        XCTAssertTrue(manager.hasActiveHotkeys)
+
+        manager.isEnabled = false
+        XCTAssertFalse(manager.hasActiveHotkeys)
+
+        manager.isEnabled = true
+        XCTAssertTrue(manager.hasActiveHotkeys)
+
+        SpotlightPanelPresenter.shared.deactivate()
+        XCTAssertFalse(SpotlightPanelPresenter.shared.hasLoadedPanel)
+    }
 }

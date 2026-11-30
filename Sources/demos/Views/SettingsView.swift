@@ -35,6 +35,7 @@ struct SettingsView: View {
     @ObservedObject private var clientManager = ClientWorkManager.shared
     @StateObject private var launchAtLogin = LaunchAtLoginManager()
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
 
     @State private var selectedTab: SettingsTab = .general
     @State private var showingRenameFolderAlert = false
@@ -113,6 +114,7 @@ struct SettingsView: View {
         } else {
             QuickLauncherPanelPresenter.shared.hide()
             WindowPresenter.hideFloatingWidget()
+            dismissWindow(id: "floating-widget")
         }
     }
 

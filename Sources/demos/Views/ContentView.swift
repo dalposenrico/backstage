@@ -16,6 +16,7 @@ struct ContentView: View {
     @EnvironmentObject var pluginCloser: PluginCloserManager
     @EnvironmentObject var dailyFocus: DailyFocusStore
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openSettings) private var openSettings
     @AppStorage("compactWorkspaceNavigation") private var compactWorkspaceNavigation = false
     @State private var showProjectInspector = false
@@ -146,6 +147,7 @@ struct ContentView: View {
             } else {
                 QuickLauncherPanelPresenter.shared.hide()
                 WindowPresenter.hideFloatingWidget()
+                dismissWindow(id: "floating-widget")
             }
         }
         .background {

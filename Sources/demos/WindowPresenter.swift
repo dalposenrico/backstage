@@ -206,8 +206,10 @@ enum WindowPresenter {
     }
 
     static func hideFloatingWidget() {
+        QuickLauncherPanelPresenter.shared.hide()
         if let window = NSApp.windows.first(where: { $0.title == "goodvibrations HUD" }) {
             window.orderOut(nil)
+            window.close()
         }
     }
 
@@ -220,7 +222,8 @@ enum WindowPresenter {
     }
 
     static func updateFloatingWidgetPuckSize(_ puckSize: CGFloat) {
-        guard let window = NSApp.windows.first(where: { $0.title == "goodvibrations HUD" }) else { return }
+        guard let window = NSApp.windows.first(where: { $0.title == "goodvibrations HUD" }),
+              window.isVisible else { return }
         // Only update if currently collapsed into puck mode
         guard !window.styleMask.contains(.titled) else { return }
 
