@@ -5,7 +5,18 @@ struct ContentView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var settings: SettingsStore
     @EnvironmentObject var globalHotkey: GlobalHotkeyManager
+    @EnvironmentObject var listeningStore: ListeningStore
+    @EnvironmentObject var projectMetadata: ProjectMetadataStore
+    @EnvironmentObject var projectProgress: ProjectProgressStore
+    @EnvironmentObject var projectNotes: ProjectNotesStore
+    @EnvironmentObject var projectTodos: ProjectTodoStore
+    @EnvironmentObject var toolLaunchers: ToolLauncherStore
+    @EnvironmentObject var references: ReferenceStore
+    @EnvironmentObject var quickLauncher: QuickLauncherStore
+    @EnvironmentObject var pluginCloser: PluginCloserManager
+    @EnvironmentObject var dailyFocus: DailyFocusStore
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @AppStorage("compactWorkspaceNavigation") private var compactWorkspaceNavigation = false
     @State private var showProjectInspector = false
     @State private var projectWorkspaceExpanded = false
@@ -130,6 +141,25 @@ struct ContentView: View {
         }
         .onAppear {
             spacebarMonitor.start(audioPlayer: store.audioPlayer)
+            SpotlightPanelPresenter.shared.controller.configure(
+                appStore: store,
+                listeningStore: listeningStore,
+                metadataStore: projectMetadata,
+                progressStore: projectProgress,
+                notesStore: projectNotes,
+                todoStore: projectTodos,
+                toolLaunchers: toolLaunchers,
+                referenceStore: references,
+                quickLauncher: quickLauncher,
+                pluginCloser: pluginCloser,
+                globalHotkey: globalHotkey,
+                dailyFocus: dailyFocus,
+                settingsStore: settings
+            )
+            SpotlightPanelPresenter.shared.registerSceneActions(
+                openWindow: { openWindow(id: $0) },
+                openSettings: { openSettings() }
+            )
             DispatchQueue.main.async {
                 if let window = NSApp.keyWindow, window.firstResponder is NSTextView || window.firstResponder is NSTextField {
                     window.makeFirstResponder(nil)

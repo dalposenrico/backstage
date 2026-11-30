@@ -46,10 +46,27 @@ struct ListeningView: View, Equatable {
         Group {
             if isActive {
                 content
+                    .onAppear { applyPendingNavigationRequest() }
+                    .onChange(of: store.listeningNavigationRequest) { _, _ in
+                        applyPendingNavigationRequest()
+                    }
             } else {
                 Color.clear
             }
         }
+    }
+
+    private func applyPendingNavigationRequest() {
+        guard let req = store.listeningNavigationRequest else { return }
+        searchQuery = ""
+        if let playlistID = req.playlistID, let playlist = listeningStore.playlist(for: playlistID) {
+            currentFolderID = playlist.folderID
+            selectedPlaylistID = playlist.id
+        } else {
+            selectedPlaylistID = nil
+            currentFolderID = req.folderID
+        }
+        store.listeningNavigationRequest = nil
     }
 
     private var currentFolder: ListeningFolder? {

@@ -145,6 +145,50 @@ class AppStore: ObservableObject {
     @Published var isVersionsTabActive = false
     @Published var activeListeningPlaylistID: UUID?
     @Published private(set) var activeListeningQueue: [Track] = []
+    @Published var listeningNavigationRequest: ListeningNavigationRequest?
+    @Published var studioHubClientSearchRequest: StudioHubClientSearchRequest?
+
+    struct ListeningNavigationRequest: Equatable {
+        let id = UUID()
+        let folderID: UUID?
+        let playlistID: UUID?
+    }
+
+    struct StudioHubClientSearchRequest: Equatable {
+        let id = UUID()
+        let clientName: String
+    }
+
+    func openListeningPlaylist(_ playlistID: UUID) {
+        listeningNavigationRequest = ListeningNavigationRequest(folderID: nil, playlistID: playlistID)
+        activeWorkspaceSection = .listening
+    }
+
+    func openListeningFolder(_ folderID: UUID?) {
+        listeningNavigationRequest = ListeningNavigationRequest(folderID: folderID, playlistID: nil)
+        activeWorkspaceSection = .listening
+    }
+
+    func openClientInStudioHub(_ clientName: String) {
+        studioHubClientSearchRequest = StudioHubClientSearchRequest(clientName: clientName)
+        activeWorkspaceSection = .home
+    }
+
+    func openLibraryFolder(_ folderURL: URL) {
+        if let rootFolderURL {
+            var current = folderURL.deletingLastPathComponent()
+            let rootPath = rootFolderURL.standardizedFileURL.path
+            while current.standardizedFileURL.path.hasPrefix(rootPath) && current.standardizedFileURL.path != rootPath {
+                expandedCollections.insert(current)
+                expandedFolders.insert(current)
+                current = current.deletingLastPathComponent()
+            }
+            saveExpandedCollections()
+            saveExpandedFolders()
+        }
+        selectedCollectionURL = folderURL
+        activeWorkspaceSection = .library
+    }
 
     // MARK: - Tab Navigation Helpers
 

@@ -40,6 +40,7 @@ struct demosApp: App {
     @StateObject private var dailyFocus = DailyFocusStore()
     @StateObject private var focusCalendar = FocusCalendarStore()
     @StateObject private var globalHotkey = GlobalHotkeyManager()
+    @StateObject private var spotlightHotkey = SpotlightHotkeyManager()
     @StateObject private var dragScroll = AbletonDragScrollManager()
     @StateObject private var launcherStore = QuickLauncherStore()
     @StateObject private var pluginCloser = PluginCloserManager()
@@ -70,6 +71,7 @@ struct demosApp: App {
                 .environmentObject(dailyFocus)
                 .environmentObject(focusCalendar)
                 .environmentObject(globalHotkey)
+                .environmentObject(spotlightHotkey)
                 .environmentObject(dragScroll)
                 .environmentObject(launcherStore)
                 .environmentObject(pluginCloser)
@@ -94,6 +96,12 @@ struct demosApp: App {
             }
 
             CommandMenu("Tools") {
+                Button("Spotlight Search (\(spotlightHotkey.shortcutDisplayString))…") {
+                    SpotlightPanelPresenter.shared.toggle()
+                }
+
+                Divider()
+
                 Button("Ableton Auto-Export") {
                     globalHotkey.triggerExport()
                 }
@@ -309,6 +317,7 @@ struct demosApp: App {
                 .environmentObject(store)
                 .environmentObject(settings)
                 .environmentObject(globalHotkey)
+                .environmentObject(spotlightHotkey)
                 .environmentObject(dragScroll)
                 .environmentObject(launcherStore)
                 .environmentObject(pluginCloser)

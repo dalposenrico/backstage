@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Carbon.HIToolbox
 
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general = "General"
@@ -25,6 +26,7 @@ struct SettingsView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var settings: SettingsStore
     @EnvironmentObject var globalHotkey: GlobalHotkeyManager
+    @EnvironmentObject var spotlightHotkey: SpotlightHotkeyManager
     @EnvironmentObject var dragScroll: AbletonDragScrollManager
     @EnvironmentObject var launcherStore: QuickLauncherStore
     @EnvironmentObject var pluginCloser: PluginCloserManager
@@ -402,6 +404,39 @@ struct SettingsView: View {
 
     private var shortcutsTab: some View {
         Form {
+            // Spotlight Search
+            Section {
+                Toggle("Enable Spotlight Search shortcut", isOn: $spotlightHotkey.isEnabled)
+
+                SpotlightShortcutRecorderRow(spotlightHotkey: spotlightHotkey)
+
+                Toggle("Works globally (even outside goodvibrations HQ)", isOn: $spotlightHotkey.isGlobal)
+                    .disabled(!spotlightHotkey.isEnabled)
+
+                Text("Press **\(spotlightHotkey.shortcutDisplayString)** anywhere to open Spotlight Search across projects, playlists, files, clients, notes, and tools.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack {
+                    Button("Open Spotlight Now") {
+                        SpotlightPanelPresenter.shared.show()
+                    }
+                    .controlSize(.small)
+
+                    Button("Reset (⌥⌘G)") {
+                        spotlightHotkey.resetToDefaults()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                    Spacer()
+                }
+            } header: {
+                Label("Spotlight Search", systemImage: "magnifyingglass")
+                    .font(.headline)
+            }
+
             // Ableton Export Hotkey
             Section {
                 Toggle("Enable F1 global hotkey", isOn: $globalHotkey.isEnabled)
@@ -624,6 +659,119 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .padding(.vertical, 6)
+    }
+}
+
+private struct SpotlightShortcutRecorderRow: View {
+    @ObservedObject var spotlightHotkey: SpotlightHotkeyManager
+    @State private var isRecording = false
+    @State private var validationNote: String?
+    @State private var localMonitor: Any?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("Shortcut")
+
+                Spacer()
+
+                Button {
+                    if isRecording {
+                        stopRecording()
+                    } else {
+                        startRecording()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isRecording {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: 6, height: 6)
+                            Text("Press keys…")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        } else {
+                            Text(spotlightHotkey.shortcutDisplayString)
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            Text("Change")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isRecording ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.12))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(isRecording ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!spotlightHotkey.isEnabled)
+            }
+
+            if let validationNote {
+                Text(validationNote)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+        }
+        .onDisappear {
+            stopRecording()
+        }
+    }
+
+    private func startRecording() {
+        validationNote = nil
+        isRecording = true
+        spotlightHotkey.setPausedForRecording(true)
+
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if Int(event.keyCode) == kVK_Escape {
+                stopRecording()
+                return nil
+            }
+
+            guard let keyName = SpotlightHotkeyManager.keyString(from: event) else {
+                validationNote = "Use a letter, number, Space, or F1–F12 key."
+                return nil
+            }
+
+            let flags = event.modifierFlags
+            let hasCmd = flags.contains(.command)
+            let hasOpt = flags.contains(.option)
+            let hasShift = flags.contains(.shift)
+            let hasCtrl = flags.contains(.control)
+            let hasAnyModifier = hasCmd || hasOpt || hasShift || hasCtrl
+
+            if !hasAnyModifier && !SpotlightHotkeyManager.isFunctionKey(keyName) {
+                validationNote = "Include at least one modifier (⌘, ⌥, ⇧, or ⌃)."
+                return nil
+            }
+
+            spotlightHotkey.updateShortcut(
+                key: keyName,
+                useCommand: hasCmd,
+                useOption: hasOpt,
+                useShift: hasShift,
+                useControl: hasCtrl
+            )
+            stopRecording()
+            return nil
+        }
+    }
+
+    private func stopRecording() {
+        if let localMonitor {
+            NSEvent.removeMonitor(localMonitor)
+            self.localMonitor = nil
+        }
+        if isRecording {
+            isRecording = false
+            spotlightHotkey.setPausedForRecording(false)
+        }
     }
 }
 

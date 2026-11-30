@@ -60,6 +60,7 @@ struct DawTabFill: Shape {
 struct DawTopNavBar: View {
     @Binding var selection: WorkspaceSection
     @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var spotlightHotkey: SpotlightHotkeyManager
     @Environment(\.openSettings) private var openSettings
     @State private var hoveredSection: WorkspaceSection?
     @State private var hoveredProjectID: Project.ID?
@@ -150,6 +151,26 @@ struct DawTopNavBar: View {
                 .frame(maxHeight: .infinity, alignment: .bottom)
 
                 Spacer()
+
+                // Spotlight quick search button
+                Button {
+                    SpotlightPanelPresenter.shared.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(spotlightHotkey.shortcutDisplayString)
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    }
+                    .foregroundColor(.secondaryText)
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(Color.hoverBg, in: Capsule())
+                    .overlay(Capsule().stroke(Color.subtleBorder.opacity(0.6), lineWidth: 0.6))
+                }
+                .buttonStyle(.plain)
+                .help("Spotlight Search (\(spotlightHotkey.shortcutDisplayString))")
+                .frame(maxHeight: .infinity, alignment: .center)
 
                 // Settings button
                 Button { openSettings() } label: {

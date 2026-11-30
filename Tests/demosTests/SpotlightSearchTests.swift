@@ -1,0 +1,256 @@
+import XCTest
+@testable import demos
+
+@MainActor
+final class SpotlightSearchTests: XCTestCase {
+    private func makeIsolatedDefaults() -> (UserDefaults, String) {
+        let suiteName = "SpotlightSearchTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        return (defaults, suiteName)
+    }
+
+    // MARK: - SpotlightHotkeyManager Tests
+
+    func testDefaultShortcutIsCommandOptionG() {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+        let manager = SpotlightHotkeyManager(defaults: defaults, installMonitors: false)
+        XCTAssertTrue(manager.isEnabled)
+        XCTAssertTrue(manager.isGlobal)
+        XCTAssertTrue(manager.useCommand)
+        XCTAssertTrue(manager.useOption)
+        XCTAssertFalse(manager.useShift)
+        XCTAssertFalse(manager.useControl)
+        XCTAssertEqual(manager.key, "g")
+        XCTAssertEqual(manager.shortcutDisplayString, "⌥⌘G")
+    }
+
+    func testCustomShortcutPersistsAndResets() {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+        let manager = SpotlightHotkeyManager(defaults: defaults, installMonitors: false)
+        manager.updateShortcut(
+            key: "space",
+            useCommand: false,
+            useOption: true,
+            useShift: false,
+            useControl: true
+        )
+        manager.isGlobal = false
+
+        XCTAssertEqual(manager.shortcutDisplayString, "⌃⌥Space")
+
+        let reloaded = SpotlightHotkeyManager(defaults: defaults, installMonitors: false)
+        XCTAssertEqual(reloaded.key, "space")
+        XCTAssertEqual(reloaded.shortcutDisplayString, "⌃⌥Space")
+        XCTAssertFalse(reloaded.isGlobal)
+
+        reloaded.resetToDefaults()
+        XCTAssertEqual(reloaded.shortcutDisplayString, "⌥⌘G")
+        XCTAssertTrue(reloaded.isGlobal)
+        XCTAssertTrue(reloaded.isEnabled)
+    }
+
+    func testKeySanitizationAndFunctionKeyDetection() {
+        XCTAssertEqual(SpotlightHotkeyManager.sanitizeKey("  K "), "k")
+        XCTAssertEqual(SpotlightHotkeyManager.sanitizeKey("F5"), "f5")
+        XCTAssertEqual(SpotlightHotkeyManager.sanitizeKey("SPACE"), "space")
+        XCTAssertEqual(SpotlightHotkeyManager.sanitizeKey(""), "g")
+        XCTAssertTrue(SpotlightHotkeyManager.isFunctionKey("f1"))
+        XCTAssertTrue(SpotlightHotkeyManager.isFunctionKey("F12"))
+        XCTAssertFalse(SpotlightHotkeyManager.isFunctionKey("g"))
+    }
+
+    // MARK: - SpotlightSearchEngine Tests
+
+    private func makeFixtureContext() -> SpotlightSearchContext {
+        let now = Date()
+        let rootURL = URL(fileURLWithPath: "/Music/Ableton")
+        let clientBaseURL = URL(fileURLWithPath: "/Music/MIXING - MASTERING WORK")
+
+        let solarFolder = rootURL.appendingPathComponent("2026/Solar Drift", isDirectory: true)
+        let solarExport = Track(
+            url: solarFolder.appendingPathComponent("Exports/Solar Drift Master v3.wav"),
+            modificationDate: now,
+            creationDate: now,
+            relativeFolder: "Exports"
+        )
+        let solarALS = AbletonVersion(
+            url: solarFolder.appendingPathComponent("Solar Drift v3.als"),
+            modificationDate: now,
+            creationDate: now
+        )
+        let solarProject = Project(
+            name: "Solar Drift",
+            folderURL: solarFolder,
+            tracks: [solarExport],
+            versions: [solarALS],
+            creationDate: now,
+            tags: ["Ambient", "Green"],
+            bpm: 124,
+            plugins: ["ValhallaVintageVerb", "FabFilter Pro-Q 4"],
+            activity: ProjectActivity(backupCount: 8, sessionCount: 3, estimatedWorkTime: 7200),
+            latestModification: now,
+            key: "F♯ minor"
+        )
+
+        let clientSongFolder = clientBaseURL.appendingPathComponent("Francisco Luz/Midnight Echo", isDirectory: true)
+        let clientExport = Track(
+            url: clientSongFolder.appendingPathComponent("Midnight Echo Mix2.mp3"),
+            modificationDate: now.addingTimeInterval(-3600),
+            creationDate: now,
+            relativeFolder: ""
+        )
+        let clientProject = Project(
+            name: "Midnight Echo",
+            folderURL: clientSongFolder,
+            tracks: [clientExport],
+            versions: [],
+            creationDate: now,
+            tags: [],
+            bpm: 98,
+            plugins: ["SSL 4000 E"],
+            activity: ProjectActivity(),
+            latestModification: now.addingTimeInterval(-3600)
+        )
+
+        let yearFolderNode = FolderNode(
+            url: rootURL.appendingPathComponent("2026", isDirectory: true),
+            name: "2026",
+            project: nil,
+            children: [
+                FolderNode(url: solarFolder, name: "Solar Drift", project: solarProject, children: [])
+            ]
+        )
+
+        let listeningFolder = ListeningFolder(name: "Club Sets")
+        let playlistTrack = ListeningTrack(
+            filePath: solarExport.url.path,
+            customTitle: "Solar Drift (Club Edit)",
+            notes: "Needs louder kick"
+        )
+        let playlist = ListeningPlaylist(
+            name: "Summer Live Set",
+            subtitle: "Festival openers",
+            folderID: listeningFolder.id,
+            isPinned: true,
+            tracks: [playlistTrack]
+        )
+
+        let userTool = ToolLauncher(
+            id: UUID(),
+            name: "Audio Router Utility",
+            path: "/Applications/AudioRouter.app",
+            dateAdded: now,
+            kind: .file,
+            activateBundleIdentifier: nil
+        )
+        let quickMacro = QuickLauncherItem(title: "Pro-Q 4", key: "5", category: "EQ")
+        let spotifyRef = StreamingReference(
+            title: "Bonobo Late Night Mix",
+            url: URL(string: "https://open.spotify.com/track/123456")!,
+            service: .spotify
+        )
+
+        return SpotlightSearchContext(
+            projects: [solarProject, clientProject],
+            folderTree: [yearFolderNode],
+            favourites: [solarFolder],
+            rootFolderURL: rootURL,
+            playlists: [playlist],
+            listeningFolders: [listeningFolder],
+            clientNames: ["Francisco Luz", "Alec"],
+            clientBaseURL: clientBaseURL,
+            userTools: [userTool],
+            quickMacros: [quickMacro],
+            metadataForProject: { project in
+                if project.folderURL == clientSongFolder {
+                    return ProjectMetadata(projectKind: .client, clientName: "Francisco Luz", serviceType: .mixing)
+                }
+                return ProjectMetadata(projectKind: .personal, personalCategory: "2026")
+            },
+            progressForProject: { _ in
+                ProjectProgress(stage: .mix, nextMove: "Tighten sub bass around drop")
+            },
+            noteForProject: { project in
+                project.folderURL == solarFolder ? "Try analog tape saturation on pads" : ""
+            },
+            todosForProject: { project in
+                project.folderURL == solarFolder ? [ProjectTodo(title: "Export instrumental stems")] : []
+            },
+            referencesForProject: { project in
+                project.folderURL == solarFolder ? [spotifyRef] : []
+            },
+            folderExists: { url in
+                url.lastPathComponent == "Francisco Luz" || url.lastPathComponent == "Solar Drift Master v3.wav"
+            }
+        )
+    }
+
+    func testSearchFindsProjectsByNamePluginNoteTodoAndBPM() {
+        let ctx = makeFixtureContext()
+
+        let byName = SpotlightSearchEngine.search(query: "Solar", category: .projects, context: ctx)
+        XCTAssertEqual(byName.items.first?.title, "Solar Drift")
+
+        let byPlugin = SpotlightSearchEngine.search(query: "Valhalla", category: .projects, context: ctx)
+        XCTAssertEqual(byPlugin.items.first?.title, "Solar Drift")
+        XCTAssertTrue(byPlugin.items.first?.subtitle.contains("ValhallaVintageVerb") == true)
+
+        let byNote = SpotlightSearchEngine.search(query: "tape saturation", category: .projects, context: ctx)
+        XCTAssertEqual(byNote.items.first?.title, "Solar Drift")
+        XCTAssertTrue(byNote.items.first?.subtitle.contains("Note:") == true)
+
+        let byTodo = SpotlightSearchEngine.search(query: "instrumental stems", category: .projects, context: ctx)
+        XCTAssertEqual(byTodo.items.first?.title, "Solar Drift")
+        XCTAssertTrue(byTodo.items.first?.subtitle.contains("Task:") == true)
+
+        let byBpm = SpotlightSearchEngine.search(query: "124 bpm", category: .projects, context: ctx)
+        XCTAssertEqual(byBpm.items.first?.title, "Solar Drift")
+    }
+
+    func testSearchFindsPlaylistsClientsFilesAndTools() {
+        let ctx = makeFixtureContext()
+
+        let playlists = SpotlightSearchEngine.search(query: "Summer", category: .playlists, context: ctx)
+        XCTAssertEqual(playlists.items.first?.title, "Summer Live Set")
+
+        let clients = SpotlightSearchEngine.search(query: "Francisco", category: .clients, context: ctx)
+        XCTAssertEqual(clients.items.first?.title, "Francisco Luz")
+        XCTAssertEqual(clients.items.first?.category, .clients)
+
+        let wavFiles = SpotlightSearchEngine.search(query: "Master v3", category: .files, context: ctx)
+        XCTAssertEqual(wavFiles.items.first?.title, "Solar Drift Master v3")
+        XCTAssertEqual(wavFiles.items.first?.badge, "WAV")
+
+        let alsFiles = SpotlightSearchEngine.search(query: "Solar Drift v3.als", category: .files, context: ctx)
+        XCTAssertEqual(alsFiles.items.first?.title, "Solar Drift v3.als")
+        XCTAssertEqual(alsFiles.items.first?.badge, "ALS")
+
+        let folders = SpotlightSearchEngine.search(query: "2026", category: .files, context: ctx)
+        XCTAssertTrue(folders.items.contains(where: { $0.title == "2026" && $0.badge == "Folder" }))
+
+        let tools = SpotlightSearchEngine.search(query: "Bonobo", category: .tools, context: ctx)
+        XCTAssertEqual(tools.items.first?.title, "Bonobo Late Night Mix")
+
+        let studioHub = SpotlightSearchEngine.search(query: "Studio Hub", category: .tools, context: ctx)
+        XCTAssertEqual(studioHub.items.first?.title, "Studio Hub")
+    }
+
+    func testAllCategoryAggregatesCountsAndEmptyQueryReturnsQuickJump() {
+        let ctx = makeFixtureContext()
+
+        let empty = SpotlightSearchEngine.search(query: "", category: .all, context: ctx)
+        XCTAssertFalse(empty.items.isEmpty)
+        XCTAssertTrue(empty.sections.contains(where: { $0.category == .projects }))
+        XCTAssertTrue(empty.sections.contains(where: { $0.category == .playlists }))
+        XCTAssertTrue(empty.sections.contains(where: { $0.category == .clients }))
+
+        let broad = SpotlightSearchEngine.search(query: "Solar", category: .all, context: ctx)
+        XCTAssertGreaterThan(broad.countsByCategory[.projects] ?? 0, 0)
+        XCTAssertGreaterThan(broad.countsByCategory[.files] ?? 0, 0)
+    }
+}

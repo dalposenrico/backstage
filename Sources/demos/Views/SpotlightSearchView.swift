@@ -1,0 +1,368 @@
+import SwiftUI
+import AppKit
+
+struct SpotlightSearchView: View {
+    @ObservedObject var controller: SpotlightSearchController
+    @EnvironmentObject private var player: AudioPlayer
+    @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var hotkey: SpotlightHotkeyManager
+    @FocusState private var isSearchFocused: Bool
+    @State private var hoveredID: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            searchHeader
+            Divider().background(Color.divider)
+            categoryStrip
+            Divider().background(Color.divider.opacity(0.6))
+            resultsArea
+            Divider().background(Color.divider)
+            footerBar
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.surfaceBg)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.subtleBorder, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: Color.black.opacity(0.45), radius: 28, x: 0, y: 14)
+        .padding(12)
+        .preferredColorScheme(settings.appearanceMode.colorSchemeOverride)
+        .onAppear {
+            focusSearchField()
+        }
+        .onChange(of: controller.focusToken) { _, _ in
+            focusSearchField()
+        }
+    }
+
+    private func focusSearchField() {
+        DispatchQueue.main.async {
+            isSearchFocused = true
+        }
+    }
+
+    // MARK: - Search Header
+
+    private var searchHeader: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(controller.query.isEmpty ? .tertiaryText : .accent)
+
+            TextField("Search projects, playlists, files, clients, tools…", text: $controller.query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 17, weight: .regular))
+                .foregroundColor(.primaryText)
+                .focused($isSearchFocused)
+                .textContentType(nil)
+                .autocorrectionDisabled(true)
+
+            if !controller.query.isEmpty {
+                Button {
+                    controller.query = ""
+                    focusSearchField()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundColor(.tertiaryText)
+                }
+                .buttonStyle(.plain)
+                .help("Clear search")
+            }
+
+            Text(hotkey.shortcutDisplayString)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundColor(.secondaryText)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Color.subtleBorder, lineWidth: 0.6)
+                )
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 54)
+    }
+
+    // MARK: - Category Filter Strip
+
+    private var categoryStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(SpotlightCategory.allCases) { cat in
+                    let isSelected = controller.selectedCategory == cat
+                    let count = controller.results.countsByCategory[cat] ?? 0
+
+                    Button {
+                        controller.selectedCategory = cat
+                        focusSearchField()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: cat.icon)
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(cat.rawValue)
+                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                            if !controller.query.isEmpty && count > 0 {
+                                Text("\(count)")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(isSelected ? Color.playBtnFg.opacity(0.8) : .tertiaryText)
+                            }
+                        }
+                        .foregroundColor(isSelected ? .playBtnFg : .secondaryText)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(isSelected ? Color.playBtnBg : Color.elevatedBg)
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(isSelected ? Color.clear : Color.subtleBorder.opacity(0.6), lineWidth: 0.6)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+        }
+    }
+
+    // MARK: - Results List
+
+    private var resultsArea: some View {
+        Group {
+            if controller.results.items.isEmpty {
+                emptyResultsView
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            if controller.selectedCategory == .all {
+                                ForEach(controller.results.sections) { section in
+                                    sectionHeader(section.category)
+                                    ForEach(section.items) { item in
+                                        resultRow(for: item)
+                                    }
+                                }
+                            } else {
+                                ForEach(controller.results.items) { item in
+                                    resultRow(for: item)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                    }
+                    .onChange(of: controller.selectedIndex) { _, newIndex in
+                        if controller.results.items.indices.contains(newIndex) {
+                            let id = controller.results.items[newIndex].id
+                            withAnimation(.easeOut(duration: 0.1)) {
+                                proxy.scrollTo(id, anchor: .center)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func sectionHeader(_ category: SpotlightCategory) -> some View {
+        HStack {
+            Text(controller.query.isEmpty ? "QUICK JUMP · \(category.rawValue.uppercased())" : category.rawValue.uppercased())
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.8)
+                .foregroundColor(.tertiaryText)
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
+    }
+
+    @ViewBuilder
+    private func resultRow(for item: SpotlightSearchItem) -> some View {
+        let index = controller.results.items.firstIndex(where: { $0.id == item.id }) ?? -1
+        let isSelected = index == controller.selectedIndex
+        let isHovered = hoveredID == item.id
+        let isPlayingThis = isItemCurrentlyPlaying(item)
+
+        HStack(spacing: 11) {
+            itemBadgeIcon(item, isSelected: isSelected)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(item.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.primaryText)
+                        .lineLimit(1)
+
+                    if let badge = item.badge, !badge.isEmpty {
+                        Text(badge)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(.secondaryText)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                }
+
+                Text(item.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondaryText)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            if item.isPlayable && (isSelected || isHovered || isPlayingThis) {
+                Button {
+                    controller.toggleQuickPlay(for: item)
+                } label: {
+                    Image(systemName: isPlayingThis ? "pause.fill" : "play.fill")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(isPlayingThis ? .accent : .primaryText)
+                        .frame(width: 26, height: 26)
+                        .background(Color.elevatedBg, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Quick play / pause (⌥↩)")
+            }
+
+            if item.revealURL != nil, (isSelected || isHovered) {
+                Button {
+                    controller.execute(item, revealInFinder: true)
+                } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.secondaryText)
+                        .frame(width: 26, height: 26)
+                        .background(Color.elevatedBg, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Reveal in Finder (⌘↩)")
+            }
+
+            if isSelected {
+                HStack(spacing: 4) {
+                    Text(item.actionHint)
+                        .font(.system(size: 10.5, weight: .medium))
+                    Text("↩")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                }
+                .foregroundColor(.accent)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 46)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isSelected ? Color.selectedBg : (isHovered ? Color.hoverBg : Color.clear))
+        )
+        .contentShape(Rectangle())
+        .id(item.id)
+        .onHover { over in
+            hoveredID = over ? item.id : nil
+        }
+        .onTapGesture {
+            if index >= 0 {
+                controller.selectedIndex = index
+            }
+            controller.execute(item)
+        }
+    }
+
+    private func itemBadgeIcon(_ item: SpotlightSearchItem, isSelected: Bool) -> some View {
+        let tint = item.accentHex.map { Color(hex: $0) } ?? Color.accent
+        return ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(tint.opacity(isSelected ? 0.24 : 0.14))
+            Image(systemName: item.iconName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(tint)
+        }
+        .frame(width: 30, height: 30)
+    }
+
+    private func isItemCurrentlyPlaying(_ item: SpotlightSearchItem) -> Bool {
+        guard player.isPlaying, let current = player.currentTrack else { return false }
+        if let track = item.playableTrack, track.id == current.id {
+            return true
+        }
+        if let playlist = item.playablePlaylist,
+           controller.appStore?.activeListeningPlaylistID == playlist.id {
+            return playlist.tracks.contains { $0.url == current.id }
+        }
+        return false
+    }
+
+    private var emptyResultsView: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20, weight: .light))
+                .foregroundColor(.tertiaryText)
+            Text(controller.query.isEmpty
+                 ? "Start typing to search your studio"
+                 : "No results for \"\(controller.query)\"")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.secondaryText)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 20)
+    }
+
+    // MARK: - Footer Bar
+
+    private var footerBar: some View {
+        HStack(spacing: 14) {
+            footerHint(key: "↑↓", label: "Navigate")
+            footerHint(key: "↩", label: "Open")
+            footerHint(key: "⌥↩", label: "Play")
+            footerHint(key: "⌘↩", label: "Finder")
+            footerHint(key: "⇥", label: "Filter")
+            Spacer()
+            Button {
+                controller.onRequestDismiss?(false)
+                NSApp.activate(ignoringOtherApps: true)
+                controller.openSettingsAction?()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 9.5))
+                    Text("Shortcut")
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .foregroundColor(.tertiaryText)
+            }
+            .buttonStyle(.plain)
+            .help("Change Spotlight shortcut in Settings")
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 32)
+        .background(Color.elevatedBg.opacity(0.6))
+    }
+
+    private func footerHint(key: String, label: String) -> some View {
+        HStack(spacing: 4) {
+            Text(key)
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .foregroundColor(.secondaryText)
+                .padding(.horizontal, 4.5)
+                .padding(.vertical, 1.5)
+                .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundColor(.tertiaryText)
+        }
+    }
+}

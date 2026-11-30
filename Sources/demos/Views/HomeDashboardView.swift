@@ -150,6 +150,10 @@ struct HomeDashboardView: View, Equatable {
         Group {
             if isActive {
                 content
+                    .onAppear { applyPendingClientSearch() }
+                    .onChange(of: store.studioHubClientSearchRequest) { _, _ in
+                        applyPendingClientSearch()
+                    }
             } else {
                 Color.clear
             }
@@ -189,6 +193,16 @@ struct HomeDashboardView: View, Equatable {
         } message: {
             Text("Enter a new folder name for your client work. If it already exists on disk, it will be renamed safely.")
         }
+    }
+
+    private func applyPendingClientSearch() {
+        guard let req = store.studioHubClientSearchRequest else { return }
+        searchQuery = req.clientName
+        if viewMode == .personalExpanded {
+            viewModeRaw = FocusStudioViewMode.split.rawValue
+        }
+        collapsedClientNames.remove(req.clientName)
+        store.studioHubClientSearchRequest = nil
     }
 
     private var content: some View {
