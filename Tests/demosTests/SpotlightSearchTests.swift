@@ -253,4 +253,60 @@ final class SpotlightSearchTests: XCTestCase {
         XCTAssertGreaterThan(broad.countsByCategory[.projects] ?? 0, 0)
         XCTAssertGreaterThan(broad.countsByCategory[.files] ?? 0, 0)
     }
+
+    func testCommandReturnRevealsInFinderWhenPossibleAndFallsBackForPlaylists() throws {
+        let ctx = makeFixtureContext()
+        let controller = SpotlightSearchController()
+        let appStore = AppStore()
+        controller.appStore = appStore
+
+        var revealedURLs: [URL] = []
+        var dismissImmediateFlags: [Bool] = []
+        var didShowMainWindow = false
+        controller.revealInFinderAction = { url in
+            revealedURLs.append(url)
+        }
+        controller.showMainWindowAction = {
+            didShowMainWindow = true
+        }
+        controller.onRequestDismiss = { _, immediate in
+            dismissImmediateFlags.append(immediate)
+        }
+
+        // Project has revealURL -> Command+Return reveals folder in Finder immediately
+        let projectResults = SpotlightSearchEngine.search(query: "Solar Drift", category: .projects, context: ctx)
+        let projectItem = try XCTUnwrap(projectResults.items.first)
+        controller.execute(projectItem, revealInFinder: true)
+        XCTAssertEqual(revealedURLs.map(\.path), ["/Music/Ableton/2026/Solar Drift"])
+        XCTAssertEqual(dismissImmediateFlags.last, true)
+
+        // Audio file has revealURL -> Command+Return reveals audio file in Finder immediately
+        let fileResults = SpotlightSearchEngine.search(query: "Master v3", category: .files, context: ctx)
+        let fileItem = try XCTUnwrap(fileResults.items.first)
+        controller.execute(fileItem, revealInFinder: true)
+        XCTAssertEqual(revealedURLs.last?.path, "/Music/Ableton/2026/Solar Drift/Exports/Solar Drift Master v3.wav")
+        XCTAssertEqual(dismissImmediateFlags.last, true)
+
+        // Client with folder has revealURL -> Command+Return reveals client folder in Finder immediately
+        let clientResults = SpotlightSearchEngine.search(query: "Francisco", category: .clients, context: ctx)
+        let clientItem = try XCTUnwrap(clientResults.items.first)
+        controller.execute(clientItem, revealInFinder: true)
+        XCTAssertEqual(revealedURLs.last?.path, "/Music/MIXING - MASTERING WORK/Francisco Luz")
+
+        // Playlist has no Finder URL -> Command+Return performs the exact same action as pressing Return
+        let playlistResults = SpotlightSearchEngine.search(query: "Summer Live Set", category: .playlists, context: ctx)
+        let playlistItem = try XCTUnwrap(playlistResults.items.first)
+        XCTAssertNil(playlistItem.revealURL)
+
+        let revealedCountBeforePlaylist = revealedURLs.count
+        controller.execute(playlistItem, revealInFinder: true)
+        XCTAssertEqual(revealedURLs.count, revealedCountBeforePlaylist)
+        XCTAssertTrue(didShowMainWindow)
+        XCTAssertEqual(appStore.activeWorkspaceSection, .listening)
+        if case .playlist(let playlist) = playlistItem.kind {
+            XCTAssertEqual(appStore.listeningNavigationRequest?.playlistID, playlist.id)
+        } else {
+            XCTFail("Expected playlist item")
+        }
+    }
 }

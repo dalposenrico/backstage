@@ -240,11 +240,18 @@ struct SpotlightSearchView: View {
                 Button {
                     controller.execute(item, revealInFinder: true)
                 } label: {
-                    Image(systemName: "folder")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.secondaryText)
-                        .frame(width: 26, height: 26)
-                        .background(Color.elevatedBg, in: Circle())
+                    HStack(spacing: 4) {
+                        Image(systemName: "folder")
+                            .font(.system(size: 10.5, weight: .medium))
+                        if isSelected {
+                            Text("⌘↩")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        }
+                    }
+                    .foregroundColor(.secondaryText)
+                    .padding(.horizontal, isSelected ? 7 : 0)
+                    .frame(minWidth: 26, minHeight: 26)
+                    .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .help("Reveal in Finder (⌘↩)")
@@ -332,7 +339,7 @@ struct SpotlightSearchView: View {
             footerHint(key: "⇥", label: "Filter")
             Spacer()
             Button {
-                controller.onRequestDismiss?(false)
+                controller.onRequestDismiss?(false, false)
                 NSApp.activate(ignoringOtherApps: true)
                 controller.openSettingsAction?()
             } label: {

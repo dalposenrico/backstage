@@ -771,7 +771,10 @@ enum SpotlightSearchEngine {
                 return total + todos + unresolvedRevs + pendingDelivs
             }
             let candidateFolder = context.clientBaseURL.appendingPathComponent(entry.name, isDirectory: true)
-            let folderURL = context.folderExists(candidateFolder) ? candidateFolder : nil
+            let fallbackFolder = entry.projects.first?.folderURL
+            let folderURL: URL? = context.folderExists(candidateFolder)
+                ? candidateFolder
+                : (fallbackFolder.flatMap { context.folderExists($0) ? $0 : nil })
             return ClientRecord(
                 name: entry.name,
                 projectCount: entry.projects.count,

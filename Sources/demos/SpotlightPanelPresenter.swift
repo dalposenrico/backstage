@@ -48,8 +48,15 @@ final class SpotlightSearchController: ObservableObject {
 
     var openWindowAction: ((String) -> Void)?
     var openSettingsAction: (() -> Void)?
-    var onRequestDismiss: ((_ restorePreviousApp: Bool) -> Void)?
+    var showMainWindowAction: (() -> Void) = { WindowPresenter.showMainWindow() }
+    var onRequestDismiss: ((_ restorePreviousApp: Bool, _ immediate: Bool) -> Void)?
     var onContentSizeHintChanged: (() -> Void)?
+    var revealInFinderAction: ((URL) -> Void) = { url in
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+            finder.activate()
+        }
+    }
 
     func configure(
         appStore: AppStore,
@@ -177,8 +184,8 @@ final class SpotlightSearchController: ObservableObject {
 
     func execute(_ item: SpotlightSearchItem, revealInFinder: Bool = false, quickPlay: Bool = false) {
         if revealInFinder, let revealURL = item.revealURL {
-            onRequestDismiss?(false)
-            NSWorkspace.shared.activateFileViewerSelecting([revealURL])
+            onRequestDismiss?(false, true)
+            revealInFinderAction(revealURL)
             return
         }
 
@@ -189,56 +196,56 @@ final class SpotlightSearchController: ObservableObject {
 
         switch item.kind {
         case .project(let project):
-            onRequestDismiss?(false)
+            onRequestDismiss?(false, false)
             appStore?.openInMainWindow(project)
 
         case .playlist(let playlist):
-            onRequestDismiss?(false)
+            onRequestDismiss?(false, false)
             appStore?.openListeningPlaylist(playlist.id)
-            WindowPresenter.showMainWindow()
+            showMainWindowAction()
 
         case .listeningFolder(let folder):
-            onRequestDismiss?(false)
+            onRequestDismiss?(false, false)
             appStore?.openListeningFolder(folder.id)
-            WindowPresenter.showMainWindow()
+            showMainWindowAction()
 
         case .audioTrack(let track, let project):
-            onRequestDismiss?(false)
+            onRequestDismiss?(false, false)
             appStore?.selectedProject = project
             appStore?.playTrack(track)
 
         case .abletonVersion(let version, let project):
-            onRequestDismiss?(false)
+            onRequestDismiss?(false, false)
             appStore?.openInAbleton(project, version: version)
 
         case .listeningTrack(let track, let playlist):
             guard track.fileExists else { return }
-            onRequestDismiss?(false)
+            onRequestDismiss?(false, false)
             appStore?.playListeningTrack(track.asTrack(), in: playlist)
 
         case .libraryFolder(let url, _, _, _):
-            onRequestDismiss?(false)
+            onRequestDismiss?(false, false)
             appStore?.openLibraryFolder(url)
-            WindowPresenter.showMainWindow()
+            showMainWindowAction()
 
         case .client(let name, _, _, _):
-            onRequestDismiss?(false)
+            onRequestDismiss?(false, false)
             appStore?.openClientInStudioHub(name)
-            WindowPresenter.showMainWindow()
+            showMainWindowAction()
 
         case .builtinTool(let destination):
             executeBuiltinTool(destination)
 
         case .userTool(let tool):
-            onRequestDismiss?(false)
+            onRequestDismiss?(false, false)
             toolLaunchers?.launch(tool)
 
         case .quickLauncherMacro(let macro):
-            onRequestDismiss?(false)
+            onRequestDismiss?(false, false)
             quickLauncher?.trigger(macro)
 
         case .streamingReference(let ref, _):
-            onRequestDismiss?(false)
+            onRequestDismiss?(false, false)
             NSWorkspace.shared.open(ref.url)
         }
     }
@@ -266,23 +273,23 @@ final class SpotlightSearchController: ObservableObject {
     }
 
     private func executeBuiltinTool(_ destination: SpotlightBuiltinDestination) {
-        onRequestDismiss?(false)
+        onRequestDismiss?(false, false)
         switch destination {
         case .library:
             appStore?.activeWorkspaceSection = .library
-            WindowPresenter.showMainWindow()
+            showMainWindowAction()
         case .listening:
             appStore?.activeWorkspaceSection = .listening
-            WindowPresenter.showMainWindow()
+            showMainWindowAction()
         case .studioHub:
             appStore?.activeWorkspaceSection = .home
-            WindowPresenter.showMainWindow()
+            showMainWindowAction()
         case .releases:
             appStore?.activeWorkspaceSection = .releases
-            WindowPresenter.showMainWindow()
+            showMainWindowAction()
         case .toolsHub:
             appStore?.activeWorkspaceSection = .tools
-            WindowPresenter.showMainWindow()
+            showMainWindowAction()
         case .abCompare:
             openWindowAction?("ab-compare")
             WindowPresenter.showABCompare()
@@ -349,8 +356,8 @@ final class SpotlightPanelPresenter: NSObject {
 
     private override init() {
         super.init()
-        controller.onRequestDismiss = { [weak self] restorePrevious in
-            self?.hide(restorePreviousApp: restorePrevious)
+        controller.onRequestDismiss = { [weak self] restorePrevious, immediate in
+            self?.hide(restorePreviousApp: restorePrevious, immediate: immediate)
         }
         controller.onContentSizeHintChanged = { [weak self] in
             self?.updatePanelHeight()
@@ -418,13 +425,22 @@ final class SpotlightPanelPresenter: NSObject {
         }
     }
 
-    func hide(restorePreviousApp: Bool = false) {
+    func hide(restorePreviousApp: Bool = false, immediate: Bool = false) {
         removeMonitors()
         guard let panel else { return }
         let appToRestore = restorePreviousApp ? previousFrontmostApp : nil
         previousFrontmostApp = nil
 
         guard panel.isVisible else {
+            if let appToRestore, !appToRestore.isTerminated {
+                appToRestore.activate()
+            }
+            return
+        }
+
+        if immediate {
+            panel.orderOut(nil)
+            panel.alphaValue = 1.0
             if let appToRestore, !appToRestore.isTerminated {
                 appToRestore.activate()
             }
