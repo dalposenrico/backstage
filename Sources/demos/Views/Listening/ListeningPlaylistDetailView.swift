@@ -1,0 +1,492 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+struct ListeningPlaylistDetailView: View {
+    let playlistID: UUID
+    let onEditPlaylist: (ListeningPlaylist) -> Void
+    let onAddTracks: (ListeningPlaylist) -> Void
+    let onInspectTrack: (ListeningPlaylist, ListeningTrack) -> Void
+
+    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var player: AudioPlayer
+    @EnvironmentObject private var listeningStore: ListeningStore
+    @EnvironmentObject private var progressStore: ProjectProgressStore
+
+    @State private var searchQuery = ""
+    @State private var hoveredTrackID: UUID?
+    @State private var isCoverHovered = false
+    @State private var isDropTargeted = false
+
+    private var playlist: ListeningPlaylist? {
+        listeningStore.playlist(for: playlistID)
+    }
+
+    private func displayedTracks(in playlist: ListeningPlaylist) -> [ListeningTrack] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return playlist.tracks }
+        return playlist.tracks.filter { track in
+            if track.title.localizedCaseInsensitiveContains(q) { return true }
+            if let project = listeningStore.linkedProject(for: track, in: store.projects) {
+                return project.name.localizedCaseInsensitiveContains(q)
+            }
+            return false
+        }
+    }
+
+    private func isPlaylistCurrentlyPlaying(_ playlist: ListeningPlaylist) -> Bool {
+        guard player.isPlaying,
+              store.activeListeningPlaylistID == playlist.id,
+              let current = player.currentTrack else { return false }
+        return playlist.tracks.contains { $0.url == current.id }
+    }
+
+    var body: some View {
+        if let playlist {
+            let folderName = playlist.folderID.flatMap { listeningStore.folder(for: $0)?.name }
+            let totalDuration = playlist.totalDuration
+            let durationString = totalDuration > 0 ? formattedPlaylistDuration(totalDuration) : nil
+            let filtered = displayedTracks(in: playlist)
+
+            ScrollView {
+                HStack(alignment: .top, spacing: 30) {
+                    // Left column: Cover art + subtle metadata
+                    VStack(alignment: .leading, spacing: 14) {
+                        ZStack(alignment: .bottomTrailing) {
+                            ListeningPlaylistArtwork(playlist: playlist, cornerRadius: 18)
+                                .frame(width: 248, height: 248)
+                                .shadow(color: .black.opacity(0.32), radius: 18, y: 8)
+
+                            if isCoverHovered {
+                                Button {
+                                    onEditPlaylist(playlist)
+                                } label: {
+                                    Label("Edit Cover", systemImage: "photo")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(.ultraThinMaterial, in: Capsule())
+                                        .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.7))
+                                }
+                                .buttonStyle(.plain)
+                                .padding(12)
+                            }
+                        }
+                        .onHover { isCoverHovered = $0 }
+                        .onTapGesture { onEditPlaylist(playlist) }
+
+                        if !playlist.subtitle.isEmpty {
+                            Text(playlist.subtitle)
+                                .font(.system(size: 12.5))
+                                .foregroundColor(.secondaryText)
+                                .lineLimit(3)
+                                .frame(width: 248, alignment: .leading)
+                        }
+
+                        HStack(spacing: 8) {
+                            Button {
+                                onEditPlaylist(playlist)
+                            } label: {
+                                Label("Edit", systemImage: "pencil")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            Button {
+                                listeningStore.togglePinPlaylist(playlist.id)
+                            } label: {
+                                Label(playlist.isPinned ? "Pinned" : "Pin", systemImage: playlist.isPinned ? "pin.fill" : "pin")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .frame(width: 248)
+
+                    // Right column: Header, + Add tracks bar, and numbered tracklist
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(alignment: .top, spacing: 16) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(playlist.name)
+                                    .font(.system(size: 26, weight: .bold))
+                                    .foregroundColor(.primaryText)
+                                    .lineLimit(2)
+
+                                let summaryParts: [String] = [
+                                    folderName,
+                                    "\(playlist.tracks.count) track\(playlist.tracks.count == 1 ? "" : "s")",
+                                    durationString
+                                ].compactMap { $0 }
+
+                                Text(summaryParts.joined(separator: " · "))
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundColor(.secondaryText)
+                            }
+
+                            Spacer()
+
+                            Button {
+                                store.playListeningPlaylist(playlist)
+                            } label: {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(Color.playBtnBg)
+                                        .frame(width: 44, height: 44)
+                                    Image(systemName: isPlaylistCurrentlyPlaying(playlist) ? "pause.fill" : "play.fill")
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundColor(.playBtnFg)
+                                        .offset(x: isPlaylistCurrentlyPlaying(playlist) ? 0 : 1.5)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(playlist.tracks.isEmpty)
+                            .opacity(playlist.tracks.isEmpty ? 0.35 : 1)
+                            .help(isPlaylistCurrentlyPlaying(playlist) ? "Pause playlist" : "Play playlist")
+                        }
+
+                        // Full-width "+ Add tracks" button (Screenshot 3 style)
+                        Button {
+                            onAddTracks(playlist)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 13, weight: .bold))
+                                Text("Add tracks")
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundColor(.primaryText)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 40)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(isDropTargeted ? Color.accent.opacity(0.18) : Color.adaptive(dark: "1D1F25", light: "EAECEF"))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(isDropTargeted ? Color.accent : Color.white.opacity(0.08), lineWidth: 0.9)
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        if playlist.tracks.count > 5 {
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.tertiaryText)
+                                TextField("Filter tracks in playlist…", text: $searchQuery)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 12))
+                                if !searchQuery.isEmpty {
+                                    Button { searchQuery = "" } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 11))
+                                            .foregroundColor(.tertiaryText)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 8))
+                        }
+
+                        if playlist.tracks.isEmpty {
+                            VStack(spacing: 10) {
+                                Image(systemName: "waveform.path.badge.plus")
+                                    .font(.system(size: 26, weight: .light))
+                                    .foregroundColor(.tertiaryText)
+                                Text("No tracks in this playlist yet")
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundColor(.secondaryText)
+                                Text("Click \"Add tracks\" above to pick exports from your Ableton projects or drop audio files from Finder.")
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(.tertiaryText)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: 360)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 44)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 5]))
+                                    .foregroundColor(isDropTargeted ? .accent : Color.subtleBorder)
+                            )
+                        } else {
+                            LazyVStack(spacing: 3) {
+                                ForEach(Array(filtered.enumerated()), id: \.element.id) { displayIndex, track in
+                                    let originalIndex = playlist.tracks.firstIndex(where: { $0.id == track.id }) ?? displayIndex
+                                    trackRow(
+                                        playlist: playlist,
+                                        track: track,
+                                        number: originalIndex + 1,
+                                        originalIndex: originalIndex
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 32)
+                .padding(.vertical, 28)
+            }
+            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                handleDrop(providers: providers, to: playlist.id)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func trackRow(
+        playlist: ListeningPlaylist,
+        track: ListeningTrack,
+        number: Int,
+        originalIndex: Int
+    ) -> some View {
+        let isCurrent = player.currentTrack?.id == track.url
+        let isHovered = hoveredTrackID == track.id
+        let linkedProject = listeningStore.linkedProject(for: track, in: store.projects)
+        let effectiveDuration = isCurrent && player.duration > 0 ? player.duration : track.cachedDuration
+
+        HStack(spacing: 14) {
+            // Track index / play indicator
+            Button {
+                toggleTrackPlayback(track: track, in: playlist)
+            } label: {
+                ZStack {
+                    if isCurrent {
+                        Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.accent)
+                            .symbolEffect(.variableColor.iterative.dimInactiveLayers, isActive: player.isPlaying)
+                    } else if isHovered {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 11))
+                            .foregroundColor(.primaryText)
+                    } else {
+                        Text("\(number)")
+                            .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                            .foregroundColor(.tertiaryText)
+                    }
+                }
+                .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+            .disabled(!track.fileExists)
+
+            // Title + date / linked project chip
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(track.title)
+                        .font(.system(size: 14, weight: isCurrent ? .semibold : .medium))
+                        .foregroundColor(isCurrent ? .accent : (track.fileExists ? .primaryText : .tertiaryText))
+                        .lineLimit(1)
+
+                    if !track.fileExists {
+                        Text("Missing")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(.orange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.orange.opacity(0.14), in: Capsule())
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Label(
+                        (track.fileModificationDate ?? track.addedAt).compactCalendarDate,
+                        systemImage: "arrow.down.circle.fill"
+                    )
+                    .font(.system(size: 11))
+                    .foregroundColor(.tertiaryText)
+
+                    if let linkedProject {
+                        Button {
+                            onInspectTrack(playlist, track)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "waveform")
+                                    .font(.system(size: 9, weight: .bold))
+                                Text(linkedProject.name)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .lineLimit(1)
+                                if let bpm = linkedProject.bpmLabel {
+                                    Text("· \(bpm) BPM")
+                                        .font(.system(size: 10))
+                                        .foregroundColor(.secondaryText)
+                                }
+                            }
+                            .foregroundColor(.accent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.accent.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Connected to \(linkedProject.name) — click for project & track details")
+                    } else if !track.notes.isEmpty {
+                        Image(systemName: "note.text")
+                            .font(.system(size: 10))
+                            .foregroundColor(.tertiaryText)
+                    }
+                }
+            }
+
+            Spacer(minLength: 10)
+
+            if let effectiveDuration, effectiveDuration > 0 {
+                Text(effectiveDuration.mmss)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundColor(.tertiaryText)
+            }
+
+            // Explicit info button so inspecting an export's connected project is 1-click obvious
+            Button {
+                onInspectTrack(playlist, track)
+            } label: {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 13))
+                    .foregroundColor(isHovered || linkedProject != nil ? .secondaryText : .tertiaryText)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(linkedProject != nil ? "Track & Connected Project Info" : "Track Details")
+
+            Menu {
+                rowMenuContent(playlist: playlist, track: track, originalIndex: originalIndex, linkedProject: linkedProject)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(isHovered ? .primaryText : .secondaryText)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isCurrent ? Color.accent.opacity(0.08) : (isHovered ? Color.hoverBg.opacity(0.85) : Color.clear))
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered in
+            hoveredTrackID = isHovered ? track.id : (hoveredTrackID == track.id ? nil : hoveredTrackID)
+        }
+        .onTapGesture {
+            toggleTrackPlayback(track: track, in: playlist)
+        }
+        .contextMenu {
+            rowMenuContent(playlist: playlist, track: track, originalIndex: originalIndex, linkedProject: linkedProject)
+        }
+    }
+
+    @ViewBuilder
+    private func rowMenuContent(
+        playlist: ListeningPlaylist,
+        track: ListeningTrack,
+        originalIndex: Int,
+        linkedProject: Project?
+    ) -> some View {
+        let isCurrent = player.currentTrack?.id == track.url
+        Button(isCurrent && player.isPlaying ? "Pause" : "Play") {
+            toggleTrackPlayback(track: track, in: playlist)
+        }
+        .disabled(!track.fileExists)
+
+        Button("Track & Project Details…") {
+            onInspectTrack(playlist, track)
+        }
+
+        if let linkedProject {
+            Divider()
+            Button("Open Project in HQ") {
+                store.openProjectTab(linkedProject)
+            }
+            Button("Open in Ableton Live") {
+                store.openInAbleton(linkedProject)
+            }
+        }
+
+        Divider()
+
+        Button("Show in Finder") {
+            NSWorkspace.shared.activateFileViewerSelecting([track.url])
+        }
+
+        if originalIndex > 0 {
+            Button("Move Up") {
+                listeningStore.moveTrack(in: playlist.id, from: originalIndex, to: originalIndex - 1)
+                if let updated = listeningStore.playlist(for: playlist.id) {
+                    store.syncListeningQueue(with: updated)
+                }
+            }
+        }
+        if originalIndex + 1 < playlist.tracks.count {
+            Button("Move Down") {
+                listeningStore.moveTrack(in: playlist.id, from: originalIndex, to: originalIndex + 2)
+                if let updated = listeningStore.playlist(for: playlist.id) {
+                    store.syncListeningQueue(with: updated)
+                }
+            }
+        }
+
+        Divider()
+
+        Button("Remove from Playlist", role: .destructive) {
+            listeningStore.removeTrack(track.id, from: playlist.id)
+            if let updated = listeningStore.playlist(for: playlist.id) {
+                store.syncListeningQueue(with: updated)
+            }
+        }
+    }
+
+    private func toggleTrackPlayback(track: ListeningTrack, in playlist: ListeningPlaylist) {
+        guard track.fileExists else {
+            onInspectTrack(playlist, track)
+            return
+        }
+        if player.currentTrack?.id == track.url {
+            player.togglePlayPause()
+        } else {
+            store.playListeningTrack(track.asTrack(), in: playlist)
+        }
+    }
+
+    private func formattedPlaylistDuration(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds.rounded())
+        let hours = total / 3600
+        let mins = (total % 3600) / 60
+        let secs = total % 60
+        if hours > 0 {
+            return "\(hours)h \(mins)m"
+        }
+        if mins > 0 {
+            return "\(mins)m \(secs)s"
+        }
+        return "\(secs)s"
+    }
+
+    private func handleDrop(providers: [NSItemProvider], to playlistID: UUID) -> Bool {
+        let valid = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !valid.isEmpty else { return false }
+        for provider in valid {
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                guard let data = item as? Data,
+                      let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
+                Task { @MainActor in
+                    listeningStore.addAudioFiles([url], projects: store.projects, to: playlistID)
+                    if let updated = listeningStore.playlist(for: playlistID) {
+                        store.syncListeningQueue(with: updated)
+                    }
+                }
+            }
+        }
+        return true
+    }
+}

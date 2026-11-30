@@ -3,11 +3,17 @@ import SwiftUI
 struct PlayerBarView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var player: AudioPlayer
+    @EnvironmentObject var listeningStore: ListeningStore
 
     var body: some View {
-        let currentProject = player.currentTrack.flatMap { track in
+        let currentProject: Project? = player.currentTrack.flatMap { track in
             store.projects.first { p in p.tracks.contains { $0.id == track.id } }
-        } ?? store.selectedProject
+                ?? listeningStore.linkedProject(forTrackURL: track.url, in: store.projects)
+        } ?? (store.activeListeningPlaylistID == nil ? store.selectedProject : nil)
+
+        let activePlaylistName: String? = store.activeListeningPlaylistID.flatMap {
+            listeningStore.playlist(for: $0)?.name
+        }
 
         return VStack(spacing: 0) {
             // Seek bar (full width, sits right on the divider)
@@ -30,6 +36,11 @@ struct PlayerBarView: View {
                                 .lineLimit(1)
                             if let project = currentProject {
                                 Text(project.name)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.secondaryText)
+                                    .lineLimit(1)
+                            } else if let playlistName = activePlaylistName {
+                                Text(playlistName)
                                     .font(.system(size: 11))
                                     .foregroundColor(.secondaryText)
                                     .lineLimit(1)

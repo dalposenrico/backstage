@@ -305,13 +305,14 @@ enum SidebarSection: Equatable {
 }
 
 enum WorkspaceSection: String, CaseIterable, Identifiable {
-    case library, project, home, releases, tools
+    case library, listening, project, home, releases, tools
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .library: return "Library"
+        case .listening: return "Listening"
         case .project: return "Project"
         case .home: return "Studio hub"
         case .releases: return "Releases"
@@ -322,6 +323,7 @@ enum WorkspaceSection: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .library: return "line.3.horizontal"
+        case .listening: return "headphones"
         case .project: return "waveform"
         case .home: return "sparkles"
         case .releases: return "shippingbox"

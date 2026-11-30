@@ -69,7 +69,7 @@ struct DawTopNavBar: View {
         switch selection {
         case .library:
             return Color.sidebarBg
-        case .project, .home, .releases, .tools:
+        case .listening, .project, .home, .releases, .tools:
             return Color.appBg
         }
     }
@@ -118,6 +118,12 @@ struct DawTopNavBar: View {
                         title: "Project library",
                         icon: "line.3.horizontal",
                         section: .library
+                    )
+
+                    tabButton(
+                        title: "Listening",
+                        icon: "headphones",
+                        section: .listening
                     )
 
                     ForEach(store.openProjects) { project in

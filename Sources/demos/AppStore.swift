@@ -143,6 +143,8 @@ class AppStore: ObservableObject {
 
     @Published var initialProjectInspectorSection: String? = nil
     @Published var isVersionsTabActive = false
+    @Published var activeListeningPlaylistID: UUID?
+    @Published private(set) var activeListeningQueue: [Track] = []
 
     // MARK: - Tab Navigation Helpers
 
@@ -421,6 +423,13 @@ class AppStore: ObservableObject {
 
         refreshAbletonSession()
         observeAbletonLifecycle()
+
+        audioPlayer.onTrackFinished = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeListeningPlaylistID != nil else { return }
+                self.playNextInListeningQueueIfPossible()
+            }
+        }
 
         // The library watcher already reports changes; this is only a slow safety
         // net for the cases FSEvents cannot see.
@@ -1199,7 +1208,44 @@ class AppStore: ObservableObject {
     }
 
     func playTrack(_ track: Track) {
+        activeListeningPlaylistID = nil
+        activeListeningQueue = []
         audioPlayer.play(track)
+    }
+
+    func playListeningTrack(_ track: Track, in playlist: ListeningPlaylist) {
+        activeListeningPlaylistID = playlist.id
+        activeListeningQueue = playlist.tracks.map { $0.asTrack() }
+        audioPlayer.play(track)
+    }
+
+    func playListeningPlaylist(_ playlist: ListeningPlaylist, startAt index: Int = 0) {
+        let tracks = playlist.tracks.map { $0.asTrack() }
+        guard !tracks.isEmpty else { return }
+        if activeListeningPlaylistID == playlist.id,
+           let current = audioPlayer.currentTrack,
+           tracks.contains(where: { $0.id == current.id }) {
+            audioPlayer.togglePlayPause()
+            return
+        }
+        let clampedIndex = max(0, min(index, tracks.count - 1))
+        activeListeningPlaylistID = playlist.id
+        activeListeningQueue = tracks
+        audioPlayer.play(tracks[clampedIndex])
+    }
+
+    func syncListeningQueue(with playlist: ListeningPlaylist) {
+        guard activeListeningPlaylistID == playlist.id else { return }
+        activeListeningQueue = playlist.tracks.map { $0.asTrack() }
+    }
+
+    private func playNextInListeningQueueIfPossible() {
+        guard let current = audioPlayer.currentTrack,
+              let idx = activeListeningQueue.firstIndex(where: { $0.id == current.id }),
+              idx + 1 < activeListeningQueue.count else {
+            return
+        }
+        audioPlayer.play(activeListeningQueue[idx + 1])
     }
 
     func openProjectWhenAvailable(folderURL: URL) {
@@ -1286,6 +1332,12 @@ class AppStore: ObservableObject {
 
     func playNext() {
         guard let current = audioPlayer.currentTrack else { return }
+        if activeListeningPlaylistID != nil,
+           let idx = activeListeningQueue.firstIndex(where: { $0.id == current.id }),
+           idx + 1 < activeListeningQueue.count {
+            audioPlayer.play(activeListeningQueue[idx + 1])
+            return
+        }
         let all = filteredProjects.flatMap(\.sortedTracks)
         if let idx = all.firstIndex(where: { $0.id == current.id }), idx + 1 < all.count {
             let next = all[idx + 1]
@@ -1297,6 +1349,12 @@ class AppStore: ObservableObject {
     func playPrevious() {
         guard let current = audioPlayer.currentTrack else { return }
         if audioPlayer.currentTime > 3 { audioPlayer.seek(to: 0); return }
+        if activeListeningPlaylistID != nil,
+           let idx = activeListeningQueue.firstIndex(where: { $0.id == current.id }),
+           idx > 0 {
+            audioPlayer.play(activeListeningQueue[idx - 1])
+            return
+        }
         let all = filteredProjects.flatMap(\.sortedTracks)
         if let idx = all.firstIndex(where: { $0.id == current.id }), idx > 0 {
             let prev = all[idx - 1]

@@ -34,6 +34,11 @@ struct ContentView: View {
                 .opacity(store.activeWorkspaceSection == .library ? 1 : 0)
                 .allowsHitTesting(store.activeWorkspaceSection == .library)
 
+                ListeningView(isActive: store.activeWorkspaceSection == .listening)
+                    .equatable()
+                    .opacity(store.activeWorkspaceSection == .listening ? 1 : 0)
+                    .allowsHitTesting(store.activeWorkspaceSection == .listening)
+
                 ForEach(displayedWorkspaceProjects) { project in
                     let isActive = store.activeWorkspaceSection == .project && store.selectedProject?.id == project.id
                     ProjectFullWorkspaceView(

@@ -36,6 +36,7 @@ class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var loopEnd: TimeInterval?
     private var preparationID = UUID()
     let timeline = PlaybackTimeline()
+    var onTrackFinished: (() -> Void)?
 
     var currentTime: TimeInterval { timeline.currentTime }
     var duration: TimeInterval { timeline.duration }
@@ -176,6 +177,9 @@ class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             self.isPlaying = false
             self.timeline.update(currentTime: self.duration)
             self.stopTimer()
+            if successfully {
+                self.onTrackFinished?()
+            }
         }
     }
 }

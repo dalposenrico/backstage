@@ -43,6 +43,7 @@ struct demosApp: App {
     @StateObject private var dragScroll = AbletonDragScrollManager()
     @StateObject private var launcherStore = QuickLauncherStore()
     @StateObject private var pluginCloser = PluginCloserManager()
+    @StateObject private var listeningStore = ListeningStore()
     @Environment(\.openWindow) private var openWindow
     @AppStorage(ProjectDockSizing.storageKey) private var projectDockHeight = ProjectDockSizing.defaultHeight
 
@@ -72,6 +73,7 @@ struct demosApp: App {
                 .environmentObject(dragScroll)
                 .environmentObject(launcherStore)
                 .environmentObject(pluginCloser)
+                .environmentObject(listeningStore)
         }
         .defaultSize(width: 1100, height: 680)
         .commands {
@@ -233,6 +235,7 @@ struct demosApp: App {
                 .environmentObject(globalHotkey)
                 .environmentObject(launcherStore)
                 .environmentObject(pluginCloser)
+                .environmentObject(listeningStore)
         }
         .defaultSize(width: 1120, height: 720)
 
@@ -293,6 +296,7 @@ struct demosApp: App {
                 .environmentObject(globalHotkey)
                 .environmentObject(launcherStore)
                 .environmentObject(pluginCloser)
+                .environmentObject(listeningStore)
                 .environmentObject(projectMetadata)
                 .environmentObject(projectTodos)
         }
@@ -308,6 +312,7 @@ struct demosApp: App {
                 .environmentObject(dragScroll)
                 .environmentObject(launcherStore)
                 .environmentObject(pluginCloser)
+                .environmentObject(listeningStore)
         }
 
         // MARK: - Menu bar extra

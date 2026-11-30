@@ -945,8 +945,10 @@ struct TrackRow: View {
     let track: Track
     let project: Project
     @State private var isHovered = false
+    @EnvironmentObject var store: AppStore
     @EnvironmentObject var player: AudioPlayer
     @EnvironmentObject var untitledSync: UntitledSyncStore
+    @EnvironmentObject var listeningStore: ListeningStore
 
     var isCurrent: Bool { player.currentTrack?.id == track.id }
 
@@ -1010,6 +1012,33 @@ struct TrackRow: View {
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+        .contextMenu {
+            Button(isCurrent && player.isPlaying ? "Pause" : "Play") {
+                isCurrent ? player.togglePlayPause() : store.playTrack(track)
+            }
+            Menu("Add to Listening Playlist") {
+                ForEach(listeningStore.allPlaylistsSorted()) { playlist in
+                    Button(playlist.name) {
+                        listeningStore.addProjectTrack(track, from: project, to: playlist.id)
+                        if let updated = listeningStore.playlist(for: playlist.id) {
+                            store.syncListeningQueue(with: updated)
+                        }
+                    }
+                }
+                if !listeningStore.playlists.isEmpty {
+                    Divider()
+                }
+                Button("New Playlist with This Export…") {
+                    let created = listeningStore.createPlaylist(name: project.name)
+                    listeningStore.addProjectTrack(track, from: project, to: created.id)
+                    store.activeWorkspaceSection = .listening
+                }
+            }
+            Divider()
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([track.url])
+            }
+        }
     }
 }
 

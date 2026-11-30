@@ -1,0 +1,177 @@
+import XCTest
+@testable import demos
+
+@MainActor
+final class ListeningStoreTests: XCTestCase {
+
+    var tempDir: URL!
+    var storageURL: URL!
+    var artworkDir: URL!
+
+    override func setUp() {
+        super.setUp()
+        tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        storageURL = tempDir.appendingPathComponent("listening-library.json")
+        artworkDir = tempDir.appendingPathComponent("Listening Artwork", isDirectory: true)
+    }
+
+    override func tearDown() {
+        if let tempDir {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+        super.tearDown()
+    }
+
+    private func makeStore() -> ListeningStore {
+        ListeningStore(storageURL: storageURL, artworkDirectory: artworkDir)
+    }
+
+    private func makeProject(name: String, folderName: String? = nil, bpm: Double? = 128) throws -> Project {
+        let folder = tempDir.appendingPathComponent(folderName ?? name, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return Project(
+            name: name,
+            folderURL: folder,
+            tracks: [],
+            versions: [],
+            creationDate: nil,
+            tags: [],
+            bpm: bpm,
+            plugins: [],
+            activity: ProjectActivity()
+        )
+    }
+
+    func testStartsEmptyByDefault() {
+        let store = makeStore()
+        XCTAssertTrue(store.folders.isEmpty)
+        XCTAssertTrue(store.playlists.isEmpty)
+        XCTAssertTrue(store.folders(in: nil).isEmpty)
+        XCTAssertTrue(store.playlists(in: nil).isEmpty)
+    }
+
+    func testFolderAndPlaylistCRUDAndPersistence() {
+        let store = makeStore()
+        let folder = store.createFolder(name: "goodvibrations")
+        let subFolder = store.createFolder(name: "2026 Ideas", parentFolderID: folder.id)
+        let playlist = store.createPlaylist(name: "NOVEMBER SKETCHES", subtitle: "goodvibrations", folderID: subFolder.id)
+
+        XCTAssertEqual(store.folders(in: nil).map(\.id), [folder.id])
+        XCTAssertEqual(store.folders(in: folder.id).map(\.id), [subFolder.id])
+        XCTAssertEqual(store.playlists(in: subFolder.id).map(\.id), [playlist.id])
+        XCTAssertEqual(store.itemCount(in: folder.id), 1)
+        XCTAssertEqual(store.coverPreviews(in: folder.id).map(\.id), [playlist.id])
+        XCTAssertEqual(store.breadcrumbFolders(for: subFolder.id).map(\.name), ["goodvibrations", "2026 Ideas"])
+
+        // Reload from disk
+        let reloaded = makeStore()
+        XCTAssertEqual(reloaded.folders.count, 2)
+        XCTAssertEqual(reloaded.playlists.count, 1)
+        XCTAssertEqual(reloaded.playlists.first?.name, "NOVEMBER SKETCHES")
+        XCTAssertEqual(reloaded.playlists.first?.subtitle, "goodvibrations")
+    }
+
+    func testFolderMovePreventsCycles() {
+        let store = makeStore()
+        let parent = store.createFolder(name: "Parent")
+        let child = store.createFolder(name: "Child", parentFolderID: parent.id)
+        let grandchild = store.createFolder(name: "Grandchild", parentFolderID: child.id)
+
+        XCTAssertFalse(store.canMoveFolder(parent.id, toParent: parent.id))
+        XCTAssertFalse(store.canMoveFolder(parent.id, toParent: child.id))
+        XCTAssertFalse(store.canMoveFolder(parent.id, toParent: grandchild.id))
+        XCTAssertTrue(store.canMoveFolder(grandchild.id, toParent: nil))
+
+        store.moveFolder(parent.id, toParent: grandchild.id)
+        XCTAssertNil(store.folder(for: parent.id)?.parentFolderID)
+    }
+
+    func testDeleteFolderMovesContentsUpWhenPreservingContents() {
+        let store = makeStore()
+        let folder = store.createFolder(name: "Temp Folder")
+        let playlist = store.createPlaylist(name: "Demo Pack", folderID: folder.id)
+
+        store.deleteFolder(folder.id, deleteContents: false)
+
+        XCTAssertTrue(store.folders.isEmpty)
+        XCTAssertEqual(store.playlists.count, 1)
+        XCTAssertNil(store.playlist(for: playlist.id)?.folderID)
+    }
+
+    func testAddProjectExportAndResolveOriginalProject() throws {
+        let store = makeStore()
+        let project = try makeProject(name: "Cinema Remix", bpm: 132)
+        let exportURL = project.folderURL.appendingPathComponent("Cinema Remix v4.wav")
+        try Data("RIFF".utf8).write(to: exportURL)
+
+        let track = Track(url: exportURL, modificationDate: Date(), creationDate: Date(), relativeFolder: "")
+        let playlist = store.createPlaylist(name: "CINEMA")
+
+        let added = store.addProjectTrack(track, from: project, to: playlist.id)
+        XCTAssertNotNil(added)
+        XCTAssertEqual(added?.linkedProjectPath, project.folderURL.path)
+
+        let resolved = store.linkedProject(for: added!, in: [project])
+        XCTAssertEqual(resolved?.folderURL, project.folderURL)
+        XCTAssertEqual(store.linkedProject(forTrackURL: exportURL, in: [project])?.name, "Cinema Remix")
+    }
+
+    func testAddStandaloneAudioFilesAutoLinksMatchingProjectWithoutFalsePrefixMatch() throws {
+        let store = makeStore()
+        let projectA = try makeProject(name: "Track", folderName: "Track")
+        let projectB = try makeProject(name: "Track 2", folderName: "Track 2")
+
+        let insideTrack2 = projectB.folderURL.appendingPathComponent("Exports/bounce.wav")
+        try FileManager.default.createDirectory(at: insideTrack2.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("wav".utf8).write(to: insideTrack2)
+
+        let externalAudio = tempDir.appendingPathComponent("VoiceMemo.m4a")
+        try Data("m4a".utf8).write(to: externalAudio)
+
+        let ignoredText = tempDir.appendingPathComponent("notes.txt")
+        try Data("txt".utf8).write(to: ignoredText)
+
+        let playlist = store.createPlaylist(name: "Inbox")
+        let added = store.addAudioFiles([insideTrack2, externalAudio, ignoredText], projects: [projectA, projectB], to: playlist.id)
+
+        XCTAssertEqual(added.count, 2)
+        XCTAssertEqual(added[0].linkedProjectPath, projectB.folderURL.path)
+        XCTAssertNil(added[1].linkedProjectPath)
+    }
+
+    func testTrackReorderUpdateAndRemovePreservesOriginalFiles() throws {
+        let store = makeStore()
+        let file1 = tempDir.appendingPathComponent("first.wav")
+        let file2 = tempDir.appendingPathComponent("second.mp3")
+        try Data("a".utf8).write(to: file1)
+        try Data("b".utf8).write(to: file2)
+
+        let playlist = store.createPlaylist(name: "Sequencing")
+        let added = store.addAudioFiles([file1, file2], projects: [], to: playlist.id)
+        XCTAssertEqual(added.count, 2)
+
+        store.moveTrack(in: playlist.id, from: 1, to: 0)
+        let reordered = store.playlist(for: playlist.id)?.tracks ?? []
+        XCTAssertEqual(reordered.map(\.filePath), [file2.path, file1.path])
+
+        store.updateTrack(
+            added[0].id,
+            in: playlist.id,
+            customTitle: .some("Custom Mix Name"),
+            notes: "Bring vocal up 1 dB",
+            customBpm: .some(140),
+            customKey: .some("Bb Maj")
+        )
+
+        let updatedTrack = store.playlist(for: playlist.id)?.tracks.first { $0.id == added[0].id }
+        XCTAssertEqual(updatedTrack?.title, "Custom Mix Name")
+        XCTAssertEqual(updatedTrack?.notes, "Bring vocal up 1 dB")
+        XCTAssertEqual(updatedTrack?.customBpm, 140)
+        XCTAssertEqual(updatedTrack?.customKey, "Bb Maj")
+
+        store.removeTrack(added[0].id, from: playlist.id)
+        XCTAssertEqual(store.playlist(for: playlist.id)?.tracks.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file1.path), "Original audio file must never be deleted")
+    }
+}
