@@ -63,8 +63,14 @@ enum ProjectLibraryChangeRouter {
         projectFolderURLs: [URL],
         rootURL: URL
     ) -> Set<URL>? {
-        let meaningfulChanges = changedURLs.map(\.standardizedFileURL).filter {
-            !$0.lastPathComponent.hasPrefix(".")
+        let meaningfulChanges = changedURLs.map(\.standardizedFileURL).filter { url in
+            let name = url.lastPathComponent
+            if name.hasPrefix(".") { return false }
+            let lower = name.lowercased()
+            if lower.hasSuffix(".als~") || lower.hasSuffix(".tmp") || lower.hasPrefix("undo") {
+                return false
+            }
+            return true
         }
         guard !meaningfulChanges.isEmpty else { return [] }
 

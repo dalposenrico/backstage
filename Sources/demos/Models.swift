@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Folder tree node
 // Each node is either an organizational folder (children non-empty, project == nil)
 // or an Ableton project leaf (project non-nil, children empty).
-struct FolderNode: Identifiable {
+struct FolderNode: Identifiable, Codable, Sendable {
     var id: URL { url }
     let url: URL
     let name: String
@@ -11,6 +11,27 @@ struct FolderNode: Identifiable {
     let children: [FolderNode]
     let projectCount: Int
     let cachedProjects: [Project]
+
+    private enum CodingKeys: String, CodingKey {
+        case url, name, project, children
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let url = try c.decode(URL.self, forKey: .url)
+        let name = try c.decode(String.self, forKey: .name)
+        let project = try c.decodeIfPresent(Project.self, forKey: .project)
+        let children = try c.decode([FolderNode].self, forKey: .children)
+        self.init(url: url, name: name, project: project, children: children)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(url, forKey: .url)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(project, forKey: .project)
+        try c.encode(children, forKey: .children)
+    }
 
     init(url: URL, name: String, project: Project?, children: [FolderNode]) {
         self.url = url
@@ -66,7 +87,7 @@ extension Array where Element == FolderNode {
 }
 
 // MARK: - Project
-struct Project: Identifiable, Hashable {
+struct Project: Identifiable, Hashable, Codable, Sendable {
     var id: URL { folderURL }
     let name: String
     let folderURL: URL
@@ -90,6 +111,58 @@ struct Project: Identifiable, Hashable {
     let newestAbletonVersion: AbletonVersion?
     let extractedVersionNumber: String?
     let exportGroups: [ExportGroup]
+
+    private enum CodingKeys: String, CodingKey {
+        case name, folderURL, tracks, versions, creationDate, tags, bpm, plugins
+        case activity, latestModification, key, timeSignature, liveVersion
+        case tracksCount, samplesCount, isOffloaded, offloadedFreedBytes, offloadedArchiveURL
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            name: try c.decode(String.self, forKey: .name),
+            folderURL: try c.decode(URL.self, forKey: .folderURL),
+            tracks: try c.decode([Track].self, forKey: .tracks),
+            versions: try c.decode([AbletonVersion].self, forKey: .versions),
+            creationDate: try c.decodeIfPresent(Date.self, forKey: .creationDate),
+            tags: try c.decode([String].self, forKey: .tags),
+            bpm: try c.decodeIfPresent(Double.self, forKey: .bpm),
+            plugins: try c.decode([String].self, forKey: .plugins),
+            activity: try c.decode(ProjectActivity.self, forKey: .activity),
+            latestModification: try c.decodeIfPresent(Date.self, forKey: .latestModification),
+            key: try c.decodeIfPresent(String.self, forKey: .key),
+            timeSignature: try c.decodeIfPresent(String.self, forKey: .timeSignature),
+            liveVersion: try c.decodeIfPresent(String.self, forKey: .liveVersion),
+            tracksCount: try c.decodeIfPresent(Int.self, forKey: .tracksCount),
+            samplesCount: try c.decodeIfPresent(Int.self, forKey: .samplesCount),
+            isOffloaded: try c.decodeIfPresent(Bool.self, forKey: .isOffloaded) ?? false,
+            offloadedFreedBytes: try c.decodeIfPresent(Int64.self, forKey: .offloadedFreedBytes),
+            offloadedArchiveURL: try c.decodeIfPresent(URL.self, forKey: .offloadedArchiveURL)
+        )
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(folderURL, forKey: .folderURL)
+        try c.encode(tracks, forKey: .tracks)
+        try c.encode(versions, forKey: .versions)
+        try c.encodeIfPresent(creationDate, forKey: .creationDate)
+        try c.encode(tags, forKey: .tags)
+        try c.encodeIfPresent(bpm, forKey: .bpm)
+        try c.encode(plugins, forKey: .plugins)
+        try c.encode(activity, forKey: .activity)
+        try c.encode(latestModification, forKey: .latestModification)
+        try c.encodeIfPresent(key, forKey: .key)
+        try c.encodeIfPresent(timeSignature, forKey: .timeSignature)
+        try c.encodeIfPresent(liveVersion, forKey: .liveVersion)
+        try c.encodeIfPresent(tracksCount, forKey: .tracksCount)
+        try c.encodeIfPresent(samplesCount, forKey: .samplesCount)
+        try c.encode(isOffloaded, forKey: .isOffloaded)
+        try c.encodeIfPresent(offloadedFreedBytes, forKey: .offloadedFreedBytes)
+        try c.encodeIfPresent(offloadedArchiveURL, forKey: .offloadedArchiveURL)
+    }
 
     var primaryTrack: Track? {
         sortedTracks.first
@@ -222,13 +295,13 @@ struct Project: Identifiable, Hashable {
     }
 }
 
-struct ExportGroup: Identifiable, Hashable {
+struct ExportGroup: Identifiable, Hashable, Sendable {
     var id: String { folder }
     let folder: String
     let tracks: [Track]
 }
 
-struct ProjectActivity: Codable, Hashable {
+struct ProjectActivity: Codable, Hashable, Sendable {
     let backupCount: Int
     let sessionCount: Int
     let estimatedWorkTime: TimeInterval
@@ -257,7 +330,7 @@ struct ProjectActivity: Codable, Hashable {
 }
 
 // MARK: - Track (audio export)
-struct Track: Identifiable, Hashable {
+struct Track: Identifiable, Hashable, Codable, Sendable {
     var id: URL { url }
     let url: URL
     let modificationDate: Date?
@@ -274,7 +347,7 @@ struct Track: Identifiable, Hashable {
 }
 
 // MARK: - AbletonVersion (.als project file)
-struct AbletonVersion: Identifiable, Hashable {
+struct AbletonVersion: Identifiable, Hashable, Codable, Sendable {
     var id: URL { url }
     let url: URL
     let modificationDate: Date?

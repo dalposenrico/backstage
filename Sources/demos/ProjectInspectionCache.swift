@@ -13,6 +13,7 @@ struct CachedInspection: Codable, Equatable {
     var liveVersion: String? = nil
     var tracksCount: Int? = nil
     var samplesCount: Int? = nil
+    var schemaVersion: Int? = nil
 
     init(
         bpm: Double?,
@@ -22,7 +23,8 @@ struct CachedInspection: Codable, Equatable {
         timeSignature: String? = nil,
         liveVersion: String? = nil,
         tracksCount: Int? = nil,
-        samplesCount: Int? = nil
+        samplesCount: Int? = nil,
+        schemaVersion: Int? = 2
     ) {
         self.bpm = bpm
         self.plugins = plugins
@@ -32,6 +34,7 @@ struct CachedInspection: Codable, Equatable {
         self.liveVersion = liveVersion
         self.tracksCount = tracksCount
         self.samplesCount = samplesCount
+        self.schemaVersion = schemaVersion
     }
 }
 
@@ -89,13 +92,13 @@ final class ProjectInspectionCache: @unchecked Sendable {
     }
 
     /// Writes the cache to disk only when a scan actually produced new results.
-    func persistIfNeeded() {
+    func persistIfNeeded(pruneUnused: Bool = true) {
         lock.lock()
         guard isDirty else {
             lock.unlock()
             return
         }
-        if !usedKeys.isEmpty {
+        if pruneUnused && !usedKeys.isEmpty {
             entries = entries.filter { usedKeys.contains($0.key) }
         }
         let snapshot = entries

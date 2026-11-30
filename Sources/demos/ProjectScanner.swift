@@ -24,13 +24,25 @@ struct ProjectScanProgress: Equatable, Sendable {
     }
 }
 
+struct IncrementalScanResult: Sendable {
+    let tree: [FolderNode]
+    let snapshot: LibrarySnapshot
+    let hasChanges: Bool
+    let reusedProjectCount: Int
+    let rescannedProjectCount: Int
+}
+
 enum ProjectScanner {
     static let audioExtensions: Set<String> = [
         "mp3", "wav", "aiff", "aif", "m4a", "flac", "ogg", "caf", "opus", "alac", "aac"
     ]
 
     private static let trackKeys: Set<URLResourceKey> = [
-        .isDirectoryKey, .contentModificationDateKey, .creationDateKey
+        .isDirectoryKey, .isPackageKey, .contentModificationDateKey, .creationDateKey, .fileSizeKey
+    ]
+
+    private static let scanFolderKeys: [URLResourceKey] = [
+        .isDirectoryKey, .isPackageKey
     ]
 
     private static let exportFolderNames: Set<String> = [
@@ -40,6 +52,11 @@ enum ProjectScanner {
 
     private static let ignoredAudioFolderNames: Set<String> = [
         "samples", "recorded", "processed", "freeze", "backup", "ableton project info"
+    ]
+
+    private static let ignoredOrganizationalFolderNames: Set<String> = [
+        "samples", "recorded", "processed", "freeze", "backup", "ableton project info",
+        "node_modules", ".git", "deriveddata", "previous builds"
     ]
 
     static func scan(
@@ -53,26 +70,232 @@ enum ProjectScanner {
                 foldersScanned: 0,
                 projectsFound: 0
             ))
-            let totalFolders = countScannableFolders(at: root, depth: 0)
+            var countVisited = Set<String>()
+            let totalFolders = countScannableFolders(at: root, depth: 0, visited: &countVisited)
             var reporter = ScanReporter(root: root, totalFolders: totalFolders, progress: progress)
-            return buildTree(at: root, depth: 0, reporter: &reporter, cache: cache)?.children ?? []
+            var buildVisited = Set<String>()
+            var state = IncrementalBuildState(
+                previousProjects: [:],
+                previousStamps: [:],
+                newStamps: [:]
+            )
+            let tree = buildTree(
+                at: root,
+                depth: 0,
+                reporter: &reporter,
+                cache: cache,
+                visited: &buildVisited,
+                state: &state
+            )?.children ?? []
+            return tree
+        }.value
+    }
+
+    /// Single-pass incremental scan that reuses unchanged project entries from `existingSnapshot`
+    /// without re-reading `.als` XML, `Backup/`, or export subfolders unless a project's stamp changed.
+    static func scanIncremental(
+        root: URL,
+        existingSnapshot: LibrarySnapshot?,
+        cache: ProjectInspectionCache? = nil,
+        progress: @escaping @Sendable (ProjectScanProgress) -> Void = { _ in }
+    ) async -> IncrementalScanResult {
+        await Task.detached(priority: .userInitiated) {
+            let previousProjects = existingSnapshot?.projectsByStandardizedPath() ?? [:]
+            let previousStamps = existingSnapshot?.projectStamps ?? [:]
+            let estimatedTotal: Int? = existingSnapshot.map { max(1, $0.totalFoldersScanned) }
+
+            var reporter = ScanReporter(root: root, totalFolders: estimatedTotal, progress: progress)
+            var visited = Set<String>()
+            var state = IncrementalBuildState(
+                previousProjects: previousProjects,
+                previousStamps: previousStamps,
+                newStamps: [:]
+            )
+
+            let tree = buildTree(
+                at: root,
+                depth: 0,
+                reporter: &reporter,
+                cache: cache,
+                visited: &visited,
+                state: &state
+            )?.children ?? []
+
+            let currentPaths = Set(state.newStamps.keys)
+            let previousPaths = Set(previousProjects.keys)
+            let hasChanges = existingSnapshot == nil
+                || state.rescannedCount > 0
+                || currentPaths != previousPaths
+
+            let snapshot = LibrarySnapshot(
+                rootPath: root.standardizedFileURL.path,
+                folderTree: tree,
+                projectStamps: state.newStamps,
+                totalFoldersScanned: reporter.foldersScanned,
+                updatedAt: Date()
+            )
+
+            return IncrementalScanResult(
+                tree: tree,
+                snapshot: snapshot,
+                hasChanges: hasChanges,
+                reusedProjectCount: state.reusedCount,
+                rescannedProjectCount: state.rescannedCount
+            )
         }.value
     }
 
     static func scanProject(at folder: URL, cache: ProjectInspectionCache? = nil) async -> Project? {
         await Task.detached(priority: .userInitiated) {
             var reporter = ScanReporter(root: folder, totalFolders: 1, progress: { _ in })
-            return buildTree(at: folder, depth: 0, reporter: &reporter, cache: cache)?.project
+            var visited = Set<String>()
+            var state = IncrementalBuildState(
+                previousProjects: [:],
+                previousStamps: [:],
+                newStamps: [:]
+            )
+            return buildTree(
+                at: folder,
+                depth: 0,
+                reporter: &reporter,
+                cache: cache,
+                visited: &visited,
+                state: &state
+            )?.project
         }.value
     }
 
+    static func computeProjectStamp(at folder: URL, rootContents: [URL]? = nil) -> ProjectFolderStamp? {
+        let fm = FileManager.default
+        let contents: [URL]
+        if let rootContents {
+            contents = rootContents
+        } else if let fetched = try? fm.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: Array(trackKeys),
+            options: .skipsHiddenFiles
+        ) {
+            contents = fetched
+        } else {
+            return nil
+        }
+
+        var alsEntries: [LibraryFileStamp] = []
+        var rootAudioEntries: [LibraryFileStamp] = []
+        var offloadMarkerModTime: TimeInterval?
+        var exportDirs: [URL] = []
+
+        for url in contents {
+            let res = try? url.resourceValues(forKeys: trackKeys)
+            let isDir = res?.isDirectory ?? false
+            let modTime = res?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
+            let size = Int64(res?.fileSize ?? 0)
+            let ext = url.pathExtension.lowercased()
+
+            if isDir {
+                if exportFolderNames.contains(url.lastPathComponent.lowercased()) {
+                    exportDirs.append(url)
+                }
+            } else if ext == "als" {
+                alsEntries.append(LibraryFileStamp(name: url.lastPathComponent, modTime: modTime, size: size))
+            } else if audioExtensions.contains(ext) {
+                rootAudioEntries.append(LibraryFileStamp(name: url.lastPathComponent, modTime: modTime, size: size))
+            } else if url.lastPathComponent == ProjectOffloadStore.markerFileName {
+                offloadMarkerModTime = modTime
+            }
+        }
+
+        alsEntries.sort { $0.name < $1.name }
+        rootAudioEntries.sort { $0.name < $1.name }
+
+        let backupFolder = folder.appendingPathComponent("Backup", isDirectory: true)
+        let backupModDate = (try? fm.attributesOfItem(atPath: backupFolder.path)[.modificationDate] as? Date)?
+            .timeIntervalSinceReferenceDate
+
+        var exportFolderStamps: [LibraryFolderStamp] = []
+        for exportDir in exportDirs {
+            collectExportFolderStamps(at: exportDir, relativeTo: folder, depth: 0, into: &exportFolderStamps)
+        }
+        exportFolderStamps.sort { $0.relativePath < $1.relativePath }
+
+        return ProjectFolderStamp(
+            alsEntries: alsEntries,
+            rootAudioEntries: rootAudioEntries,
+            backupFolderModTime: backupModDate,
+            exportFolderStamps: exportFolderStamps,
+            offloadMarkerModTime: offloadMarkerModTime
+        )
+    }
+
+    private static func collectExportFolderStamps(
+        at dir: URL,
+        relativeTo projectFolder: URL,
+        depth: Int,
+        into stamps: inout [LibraryFolderStamp]
+    ) {
+        guard depth < 5,
+              !ignoredAudioFolderNames.contains(dir.lastPathComponent.lowercased()),
+              let contents = try? FileManager.default.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+                options: .skipsHiddenFiles
+              ) else { return }
+
+        let dirModTime = (try? FileManager.default.attributesOfItem(atPath: dir.path)[.modificationDate] as? Date)?
+            .timeIntervalSinceReferenceDate ?? 0
+
+        var latestChildMod: TimeInterval = 0
+        var subDirs: [URL] = []
+        for item in contents {
+            let res = try? item.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+            if let mod = res?.contentModificationDate?.timeIntervalSinceReferenceDate, mod > latestChildMod {
+                latestChildMod = mod
+            }
+            if res?.isDirectory == true {
+                subDirs.append(item)
+            }
+        }
+
+        let relativePath = String(dir.path.dropFirst(projectFolder.path.count + 1))
+        stamps.append(LibraryFolderStamp(
+            relativePath: relativePath,
+            modTime: dirModTime,
+            fileCount: contents.count,
+            latestChildModTime: latestChildMod
+        ))
+
+        for subDir in subDirs {
+            collectExportFolderStamps(at: subDir, relativeTo: projectFolder, depth: depth + 1, into: &stamps)
+        }
+    }
+
+    private struct IncrementalBuildState {
+        let previousProjects: [String: Project]
+        let previousStamps: [String: ProjectFolderStamp]
+        var newStamps: [String: ProjectFolderStamp]
+        var reusedCount = 0
+        var rescannedCount = 0
+    }
+
+    private static func isScannableSubdirectory(_ url: URL) -> Bool {
+        let lowerName = url.lastPathComponent.lowercased()
+        guard !ignoredOrganizationalFolderNames.contains(lowerName) else { return false }
+        let res = try? url.resourceValues(forKeys: Set(scanFolderKeys))
+        guard res?.isDirectory == true else { return false }
+        if res?.isPackage == true { return false }
+        return true
+    }
+
     /// A lightweight first pass gives the UI a truthful denominator without
-    /// walking inside Ableton projects, samples, backups, or export folders.
-    private static func countScannableFolders(at folder: URL, depth: Int) -> Int {
+    /// walking inside Ableton projects, samples, backups, bundles, or export folders.
+    private static func countScannableFolders(at folder: URL, depth: Int, visited: inout Set<String>) -> Int {
         guard depth < 8 else { return 0 }
+        let canonical = folder.resolvingSymlinksInPath().path
+        guard visited.insert(canonical).inserted else { return 0 }
+
         guard let contents = try? FileManager.default.contentsOfDirectory(
                 at: folder,
-                includingPropertiesForKeys: [.isDirectoryKey],
+                includingPropertiesForKeys: scanFolderKeys,
                 options: .skipsHiddenFiles
               ) else { return 1 }
 
@@ -80,9 +303,8 @@ enum ProjectScanner {
             return 1
         }
         return 1 + contents.reduce(into: 0) { count, item in
-            let isDirectory = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            if isDirectory {
-                count += countScannableFolders(at: item, depth: depth + 1)
+            if isScannableSubdirectory(item) {
+                count += countScannableFolders(at: item, depth: depth + 1, visited: &visited)
             }
         }
     }
@@ -94,9 +316,14 @@ enum ProjectScanner {
         at folder: URL,
         depth: Int,
         reporter: inout ScanReporter,
-        cache: ProjectInspectionCache?
+        cache: ProjectInspectionCache?,
+        visited: inout Set<String>,
+        state: inout IncrementalBuildState
     ) -> FolderNode? {
         guard depth < 8 else { return nil }
+        let canonical = folder.resolvingSymlinksInPath().path
+        guard visited.insert(canonical).inserted else { return nil }
+
         reporter.entering(folder)
 
         let fm = FileManager.default
@@ -108,6 +335,22 @@ enum ProjectScanner {
 
         let alsFiles = contents.filter { $0.pathExtension.lowercased() == "als" }
         let offloadMarker = contents.first { $0.lastPathComponent == ProjectOffloadStore.markerFileName }
+
+        let isProjectFolder = offloadMarker != nil || !alsFiles.isEmpty
+        if isProjectFolder {
+            let stdPath = folder.standardizedFileURL.path
+            if let currentStamp = computeProjectStamp(at: folder, rootContents: contents) {
+                state.newStamps[stdPath] = currentStamp
+                if let cachedStamp = state.previousStamps[stdPath],
+                   cachedStamp == currentStamp,
+                   let cachedProject = state.previousProjects[stdPath] {
+                    state.reusedCount += 1
+                    reporter.foundProject(in: folder)
+                    return FolderNode(url: folder, name: cachedProject.name, project: cachedProject, children: [])
+                }
+            }
+        }
+
         let offloadRecord = offloadMarker != nil ? ProjectOffloadStore.readMarker(in: folder) : nil
 
         if let record = offloadRecord {
@@ -151,6 +394,7 @@ enum ProjectScanner {
                 offloadedFreedBytes: record.freedBytes,
                 offloadedArchiveURL: record.archiveURL
             )
+            state.rescannedCount += 1
             reporter.foundProject(in: folder)
             return FolderNode(url: folder, name: project.name, project: project, children: [])
         } else if !alsFiles.isEmpty {
@@ -181,15 +425,22 @@ enum ProjectScanner {
                 tracksCount: inspection.tracksCount,
                 samplesCount: inspection.samplesCount
             )
+            state.rescannedCount += 1
             reporter.foundProject(in: folder)
             return FolderNode(url: folder, name: project.name, project: project, children: [])
         }
 
-        // Organizational folder — recurse into subdirectories
+        // Organizational folder — recurse into scannable subdirectories
         var children: [FolderNode] = []
-        for item in contents {
-            let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            if isDir, let child = buildTree(at: item, depth: depth + 1, reporter: &reporter, cache: cache) {
+        for item in contents where isScannableSubdirectory(item) {
+            if let child = buildTree(
+                at: item,
+                depth: depth + 1,
+                reporter: &reporter,
+                cache: cache,
+                visited: &visited,
+                state: &state
+            ) {
                 children.append(child)
             }
         }
@@ -232,7 +483,8 @@ enum ProjectScanner {
             )
         }
 
-        if let cached = cache.cached(for: fingerprint), cached.tracksCount != nil {
+        if let cached = cache.cached(for: fingerprint),
+           cached.schemaVersion == 2 || cached.tracksCount != nil {
             return resume(cached)
         }
 
@@ -249,7 +501,8 @@ enum ProjectScanner {
                 timeSignature: inspected.timeSignature,
                 liveVersion: inspected.liveVersion,
                 tracksCount: inspected.tracksCount,
-                samplesCount: inspected.samplesCount
+                samplesCount: inspected.samplesCount,
+                schemaVersion: 2
             ),
             for: fingerprint
         )
@@ -331,7 +584,7 @@ enum ProjectScanner {
 
     private struct ScanReporter {
         let root: URL
-        let totalFolders: Int
+        let totalFolders: Int?
         let progress: @Sendable (ProjectScanProgress) -> Void
         var foldersScanned = 0
         var projectsFound = 0

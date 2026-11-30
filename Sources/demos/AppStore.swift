@@ -76,6 +76,8 @@ class AppStore: ObservableObject {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var lastAbletonLaunchRequest: Date?
     private let inspectionCache = ProjectInspectionCache()
+    private let snapshotCache = LibrarySnapshotCache()
+    private var currentSnapshot: LibrarySnapshot?
     private var libraryWatcher: ProjectLibraryWatcher?
     private var libraryFallbackTimer: Timer?
     private var pendingLibraryChanges = Set<URL>()
@@ -454,12 +456,11 @@ class AppStore: ObservableObject {
             let url = URL(fileURLWithPath: path)
             if FileManager.default.fileExists(atPath: path) {
                 rootFolderURL = url
-                startLibraryUpdates(for: url)
                 let requestID = UUID()
                 libraryScanID = requestID
                 isScanning = true
                 scanProgress = ProjectScanProgress(currentFolder: url.lastPathComponent, foldersScanned: 0, projectsFound: 0)
-                Task { await performScan(root: url, requestID: requestID) }
+                Task { await loadCachedLibraryAndReconcile(root: url, requestID: requestID) }
             } else {
                 unavailableFolderPath = path
             }
@@ -496,27 +497,67 @@ class AppStore: ObservableObject {
             Task { @MainActor [weak self] in
                 self?.unavailableFolderPath = nil
                 self?.rootFolderURL = url
+                self?.currentSnapshot = nil
+                self?.folderTree = []
                 self?.hasCompletedLibraryScan = false
                 UserDefaults.standard.set(url.path, forKey: "rootFolderPath")
                 self?.startLibraryUpdates(for: url)
-                await self?.scan(forceRestart: true)
+                await self?.scan(forceRestart: true, ignoreSnapshot: true)
             }
         }
     }
 
-    func scan(forceRestart: Bool = false) async {
+    func scan(forceRestart: Bool = false, ignoreSnapshot: Bool = false) async {
         guard let root = rootFolderURL else { return }
         guard !isScanning || forceRestart else { return }
         let requestID = UUID()
         libraryScanID = requestID
         isScanning = true
         scanProgress = ProjectScanProgress(currentFolder: root.lastPathComponent, foldersScanned: 0, projectsFound: 0)
-        await performScan(root: root, requestID: requestID)
+        await performScan(
+            root: root,
+            requestID: requestID,
+            existingSnapshot: ignoreSnapshot ? nil : currentSnapshot
+        )
     }
 
-    private func performScan(root: URL, requestID: UUID) async {
-        inspectionCache.beginScan()
-        let tree = await ProjectScanner.scan(root: root, cache: inspectionCache) { [weak self] progress in
+    private func loadCachedLibraryAndReconcile(root: URL, requestID: UUID) async {
+        let cache = snapshotCache
+        let loadedSnapshot = await Task.detached(priority: .userInitiated) {
+            cache.load(forRootURL: root)
+        }.value
+
+        guard libraryScanID == requestID, rootFolderURL == root else { return }
+
+        if let loadedSnapshot, !loadedSnapshot.folderTree.isEmpty {
+            currentSnapshot = loadedSnapshot
+            folderTree = loadedSnapshot.folderTree
+            hasCompletedLibraryScan = true
+            let cachedProjects = loadedSnapshot.folderTree.flatMap { $0.allProjects() }
+            applyPostLoadState(tree: loadedSnapshot.folderTree, allProjects: cachedProjects, runAutoOffload: false)
+        }
+
+        startLibraryUpdates(for: root)
+        await performScan(root: root, requestID: requestID, existingSnapshot: loadedSnapshot)
+    }
+
+    private func performScan(
+        root: URL,
+        requestID: UUID,
+        existingSnapshot: LibrarySnapshot? = nil
+    ) async {
+        let useIncremental = existingSnapshot != nil
+        if !useIncremental {
+            inspectionCache.beginScan()
+        }
+
+        let throttleBox = ScanProgressThrottle()
+        let result = await ProjectScanner.scanIncremental(
+            root: root,
+            existingSnapshot: existingSnapshot,
+            cache: inspectionCache
+        ) { [weak self] progress in
+            guard throttleBox.shouldEmit() else { return }
             Task { @MainActor [weak self] in
                 guard let self,
                       self.libraryScanID == requestID,
@@ -525,11 +566,37 @@ class AppStore: ObservableObject {
             }
         }
         guard libraryScanID == requestID, rootFolderURL == root else { return }
-        folderTree = tree
+
+        currentSnapshot = result.snapshot
         isScanning = false
         scanProgress = nil
         hasCompletedLibraryScan = true
 
+        if result.hasChanges || folderTree.isEmpty {
+            folderTree = result.tree
+            let all = result.tree.flatMap { $0.allProjects() }
+            applyPostLoadState(tree: result.tree, allProjects: all, runAutoOffload: true)
+            updateWidgetSnapshot()
+
+            let snapCache = snapshotCache
+            let snapshotToSave = result.snapshot
+            Task.detached(priority: .utility) { snapCache.save(snapshotToSave) }
+        } else {
+            let all = folderTree.flatMap { $0.allProjects() }
+            if let settings = SettingsStore.shared, settings.isAutoOffloadEnabled {
+                ProjectOffloadStore.shared.performAutoOffload(
+                    projects: all,
+                    threshold: settings.autoOffloadThreshold
+                )
+            }
+            resolvePendingExportCheckpoint(reportFailure: true)
+        }
+
+        let cache = inspectionCache
+        Task.detached(priority: .utility) { cache.persistIfNeeded(pruneUnused: !useIncremental) }
+    }
+
+    private func applyPostLoadState(tree: [FolderNode], allProjects all: [Project], runAutoOffload: Bool) {
         // Restore expanded folders, fall back to auto-expanding top-level on first launch
         if let savedPaths = UserDefaults.standard.stringArray(forKey: "expandedFolderPaths") {
             expandedFolders = Set(savedPaths.map { URL(fileURLWithPath: $0) })
@@ -538,7 +605,6 @@ class AppStore: ObservableObject {
         }
 
         // Restore selected project by saved path, fall back to first project
-        let all = tree.flatMap { $0.allProjects() }
         openProjects = openProjects.compactMap { op in
             all.first { $0.folderURL == op.folderURL }
         }
@@ -547,7 +613,7 @@ class AppStore: ObservableObject {
         refreshAbletonSession()
 
         // Automatic inactive project offloading if enabled in Settings
-        if let settings = SettingsStore.shared, settings.isAutoOffloadEnabled {
+        if runAutoOffload, let settings = SettingsStore.shared, settings.isAutoOffloadEnabled {
             ProjectOffloadStore.shared.performAutoOffload(
                 projects: all,
                 threshold: settings.autoOffloadThreshold
@@ -577,9 +643,6 @@ class AppStore: ObservableObject {
 
         resolvePendingExportCheckpoint(reportFailure: true)
         updateWidgetSnapshot()
-
-        let cache = inspectionCache
-        Task.detached(priority: .utility) { cache.persistIfNeeded() }
     }
 
     private func startLibraryUpdates(for rootURL: URL) {
@@ -605,6 +668,10 @@ class AppStore: ObservableObject {
 
     private func applyPendingLibraryChanges() async {
         guard let rootFolderURL else { return }
+        if isScanning {
+            scheduleLibraryRefresh(for: [])
+            return
+        }
         let changedURLs = Array(pendingLibraryChanges)
         pendingLibraryChanges.removeAll()
         guard let projectFolders = ProjectLibraryChangeRouter.projectFoldersToRefresh(
@@ -1091,8 +1158,18 @@ class AppStore: ObservableObject {
             externalOpenProject = refreshed
         }
 
+        if let existingSnap = currentSnapshot {
+            let stamp = await Task.detached(priority: .utility) {
+                ProjectScanner.computeProjectStamp(at: refreshed.folderURL)
+            }.value
+            let updatedSnap = snapshotCache.replacingProject(refreshed, stamp: stamp, in: existingSnap)
+            currentSnapshot = updatedSnap
+            let snapCache = snapshotCache
+            Task.detached(priority: .utility) { snapCache.save(updatedSnap) }
+        }
+
         let cache = inspectionCache
-        Task.detached(priority: .utility) { cache.persistIfNeeded() }
+        Task.detached(priority: .utility) { cache.persistIfNeeded(pruneUnused: false) }
     }
 
     func restoreOffloadedProject(_ project: Project) async throws {
