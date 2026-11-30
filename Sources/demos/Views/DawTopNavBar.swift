@@ -60,7 +60,6 @@ struct DawTabFill: Shape {
 struct DawTopNavBar: View {
     @Binding var selection: WorkspaceSection
     @EnvironmentObject private var store: AppStore
-    @EnvironmentObject private var globalHotkey: GlobalHotkeyManager
     @Environment(\.openSettings) private var openSettings
     @State private var hoveredSection: WorkspaceSection?
     @State private var hoveredProjectID: Project.ID?
@@ -152,186 +151,22 @@ struct DawTopNavBar: View {
 
                 Spacer()
 
-                // Top Bar Live Capsule Pill & Settings
-                HStack(spacing: 8) {
-                    topBarLivePill
-
-                    // Settings button
-                    Button { openSettings() } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(.secondaryText)
-                            .frame(width: 26, height: 26)
-                            .background(Color.hoverBg, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open Settings (⌘,)")
+                // Settings button
+                Button { openSettings() } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.secondaryText)
+                        .frame(width: 26, height: 26)
+                        .background(Color.hoverBg, in: Circle())
                 }
+                .buttonStyle(.plain)
+                .help("Open Settings (⌘,)")
                 .frame(maxHeight: .infinity, alignment: .center)
             }
             .padding(.horizontal, 14)
         }
         .frame(height: 44)
         .background(Color(red: 0.08, green: 0.085, blue: 0.095))
-    }
-
-    // MARK: - Top Bar Live Capsule Pill (Morph target for floating mini HUD)
-
-    private var topBarLivePill: some View {
-        let isOpening = store.openingAbletonProject?.phase == .opening
-        let isLiveActive = store.currentOpenProject != nil
-
-        let activeProj = store.currentOpenProject ?? store.selectedProject ?? store.recentProjects.first
-
-        let projectName: String = {
-            if isOpening {
-                return store.openingAbletonProject?.projectName ?? "Ableton Live"
-            }
-            if let active = store.currentOpenProject {
-                return active.name
-            }
-            return activeProj?.name ?? "goodvibrations HQ"
-        }()
-
-        let subtitle: String = {
-            if isOpening {
-                return "Opening in Live…"
-            }
-            if let ver = store.currentOpenProject?.newestAbletonVersion?.displayName {
-                return "\(ver) • Ableton Live"
-            }
-            if isLiveActive {
-                return "Active in Live"
-            }
-            if let sel = store.selectedProject {
-                return "\(sel.name) • Ready"
-            }
-            return "goodvibrations HQ"
-        }()
-
-        return HStack(spacing: 7) {
-            // Clickable info area: collapses back to mini floating HUD
-            Button {
-                WindowPresenter.collapseMainWindowToPill()
-            } label: {
-                HStack(spacing: 7) {
-                    // Status indicator dot
-                    if isOpening {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .scaleEffect(0.7)
-                    } else if isLiveActive {
-                        Circle()
-                            .fill(Color.green)
-                            .frame(width: 8, height: 8)
-                            .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 1))
-                            .shadow(color: Color.green.opacity(0.6), radius: 3)
-                    } else {
-                        Circle()
-                            .fill(Color.accentColor.opacity(0.85))
-                            .frame(width: 8, height: 8)
-                            .overlay(Circle().stroke(Color.white.opacity(0.4), lineWidth: 1))
-                    }
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(projectName)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: "F3F4F6"))
-                            .lineLimit(1)
-
-                        Text(subtitle)
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(Color(hex: "9CA3AF"))
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: 160, alignment: .leading)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Click to collapse back into floating mini HUD")
-
-            // Open Project Folder in Finder Button
-            if let project = store.currentOpenProject ?? activeProj {
-                Button {
-                    NSWorkspace.shared.open(project.folderURL)
-                } label: {
-                    Image(systemName: "folder.fill")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(store.isExternalProject(project) ? Color.orange : Color(hex: "E5E7EB"))
-                        .frame(width: 20, height: 20)
-                        .background(store.isExternalProject(project) ? Color.orange.opacity(0.18) : Color.white.opacity(0.10), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help("Open project folder in Finder: \(project.folderURL.path)")
-            }
-
-            // Open in Ableton Live Button
-            Button {
-                if let project = store.currentOpenProject ?? activeProj {
-                    store.openInAbleton(project)
-                } else {
-                    _ = AbletonSessionDetector.activateAbleton()
-                }
-            } label: {
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(Color(hex: "E5E7EB"))
-                    .frame(width: 20, height: 20)
-                    .background(Color.white.opacity(0.10), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("Open in Ableton Live")
-
-            // Auto-Export Button ("E")
-            Button {
-                if globalHotkey.isRunningExport {
-                    globalHotkey.cancelExport()
-                } else if let project = activeProj {
-                    store.openAndExport(project)
-                } else {
-                    globalHotkey.triggerExport()
-                }
-            } label: {
-                if globalHotkey.isRunningExport {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .scaleEffect(0.7)
-                        .frame(width: 20, height: 20)
-                } else {
-                    Text("E")
-                        .font(.system(size: 11, weight: .black, design: .rounded))
-                        .foregroundStyle(isLiveActive ? Color.accentColor : Color(hex: "E5E7EB"))
-                        .frame(width: 20, height: 20)
-                        .background(isLiveActive ? Color.accentColor.opacity(0.22) : Color.white.opacity(0.10), in: Circle())
-                }
-            }
-            .buttonStyle(.plain)
-            .help(globalHotkey.isRunningExport ? "Export running — click to cancel" : "Auto-Export project (F1 / ⇧⌘E)")
-
-            // Collapse Icon Button
-            Button {
-                WindowPresenter.collapseMainWindowToPill()
-            } label: {
-                Image(systemName: "arrow.down.right.and.arrow.up.left")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(Color(hex: "9CA3AF"))
-                    .frame(width: 18, height: 18)
-                    .background(Color.white.opacity(0.06), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("Collapse to floating mini HUD")
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(
-            Capsule()
-                .fill(Color(hex: "16191E"))
-        )
-        .overlay(
-            Capsule()
-                .stroke(Color.white.opacity(0.14), lineWidth: 1)
-        )
     }
 
     private func tabButton(title: String, icon: String, section: WorkspaceSection) -> some View {
