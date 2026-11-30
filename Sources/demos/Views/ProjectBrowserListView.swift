@@ -888,12 +888,6 @@ private struct BrowserProjectRow: View {
         guard let current = player.currentTrack else { return false }
         return project.tracks.contains { $0.id == current.id }
     }
-    private var collectionColorHelp: String {
-        guard let sourceURL = collectionColors.resolvedColorSourceURL(for: project.folderURL) else {
-            return "Collection color"
-        }
-        return "Collection: \(sourceURL.lastPathComponent)"
-    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -922,11 +916,12 @@ private struct BrowserProjectRow: View {
 
             // 2. Name column (bold white project name)
             HStack(spacing: 6) {
-                if let category = collectionColors.resolvedColor(for: project.folderURL) {
+                if let sourceURL = collectionColors.resolvedColorSourceURL(for: project.folderURL),
+                   let category = collectionColors.exactColor(for: sourceURL) {
                     Circle()
                         .fill(category.color.opacity(0.75))
                         .frame(width: 6, height: 6)
-                        .help(collectionColorHelp)
+                        .help("Collection: \(sourceURL.lastPathComponent)")
                 }
                 Text(project.name)
                     .font(.system(size: 12.5, weight: .bold))

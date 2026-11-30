@@ -250,8 +250,19 @@ class SettingsStore: ObservableObject {
     @Published var isFloatingWidgetActive: Bool {
         didSet { defaults.set(isFloatingWidgetActive, forKey: "isFloatingWidgetActive") }
     }
-    @Published var isMenuBarExtraEnabled: Bool {
-        didSet { defaults.set(isMenuBarExtraEnabled, forKey: "isMenuBarExtraEnabled") }
+    private var storedIsMenuBarExtraEnabled: Bool
+
+    /// Guarded manually against redundant writes because macOS `MenuBarExtra(isInserted:)`
+    /// re-writes the current value via KVO on graph updates; firing `@Published` on no-op
+    /// writes causes an infinite `appGraphDidChange` re-render loop.
+    var isMenuBarExtraEnabled: Bool {
+        get { storedIsMenuBarExtraEnabled }
+        set {
+            guard newValue != storedIsMenuBarExtraEnabled else { return }
+            objectWillChange.send()
+            storedIsMenuBarExtraEnabled = newValue
+            defaults.set(newValue, forKey: "isMenuBarExtraEnabled")
+        }
     }
     @Published var isFloatingWidgetPinned: Bool {
         didSet { UserDefaults.standard.set(isFloatingWidgetPinned, forKey: "isFloatingWidgetPinned") }
@@ -344,9 +355,9 @@ class SettingsStore: ObservableObject {
         }
 
         if let storedMenuBar = defaults.object(forKey: "isMenuBarExtraEnabled") as? Bool {
-            isMenuBarExtraEnabled = storedMenuBar
+            storedIsMenuBarExtraEnabled = storedMenuBar
         } else {
-            isMenuBarExtraEnabled = true
+            storedIsMenuBarExtraEnabled = true
         }
 
         if let storedPinned = defaults.object(forKey: "isFloatingWidgetPinned") as? Bool {

@@ -239,7 +239,15 @@ struct demosApp: App {
         }
 
         // MARK: - Menu bar extra
-        MenuBarExtra(isInserted: $settings.isMenuBarExtraEnabled) {
+        MenuBarExtra(
+            isInserted: Binding(
+                get: { settings.isMenuBarExtraEnabled },
+                set: { newValue in
+                    guard settings.isMenuBarExtraEnabled != newValue else { return }
+                    settings.isMenuBarExtraEnabled = newValue
+                }
+            )
+        ) {
             FavouritesMenuView()
                 .environmentObject(store)
                 .environmentObject(settings)

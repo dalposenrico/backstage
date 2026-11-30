@@ -612,11 +612,19 @@ enum ProjectScanner {
     }
 
     private struct ScanReporter {
-        let root: URL
+        let rootName: String
+        let rootComponents: [String]
         let totalFolders: Int?
         let progress: @Sendable (ProjectScanProgress) -> Void
         var foldersScanned = 0
         var projectsFound = 0
+
+        init(root: URL, totalFolders: Int?, progress: @escaping @Sendable (ProjectScanProgress) -> Void) {
+            self.rootName = root.lastPathComponent
+            self.rootComponents = root.standardizedFileURL.pathComponents
+            self.totalFolders = totalFolders
+            self.progress = progress
+        }
 
         mutating func entering(_ folder: URL) {
             foldersScanned += 1
@@ -629,11 +637,10 @@ enum ProjectScanner {
         }
 
         private func emit(_ folder: URL) {
-            let rootComponents = root.standardizedFileURL.pathComponents
             let folderComponents = folder.standardizedFileURL.pathComponents
             let relativeComponents = Array(folderComponents.dropFirst(rootComponents.count))
             let displayPath = relativeComponents.isEmpty
-                ? root.lastPathComponent
+                ? rootName
                 : relativeComponents.joined(separator: " / ")
             progress(ProjectScanProgress(
                 currentFolder: displayPath,

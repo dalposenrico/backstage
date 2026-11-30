@@ -60,7 +60,8 @@ final class CollectionColorStore: ObservableObject {
     }
 
     func resolvedColorSourceURL(for url: URL) -> URL? {
-        let path = url.standardizedFileURL.path
+        guard !assignments.isEmpty else { return nil }
+        let path = (url.path as NSString).standardizingPath
         let sourcePath = assignments
             .filter { path == $0.key || path.hasPrefix($0.key + "/") }
             .max { $0.key.count < $1.key.count }?
@@ -145,7 +146,8 @@ final class CollectionColorStore: ObservableObject {
     }
 
     private func resolvedValue<T>(in values: [String: T], for url: URL) -> T? {
-        let path = url.standardizedFileURL.path
+        guard !values.isEmpty else { return nil }
+        let path = (url.path as NSString).standardizingPath
         return values
             .filter { path == $0.key || path.hasPrefix($0.key + "/") }
             .max { $0.key.count < $1.key.count }?
