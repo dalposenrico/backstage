@@ -10,22 +10,28 @@ final class SpotlightNSPanel: NSPanel {
 
 @MainActor
 final class SpotlightSearchController: ObservableObject {
-    @Published var query: String = "" {
+    private static let lastQueryDefaultsKey = "spotlightLastQuery"
+    private static let lastCategoryDefaultsKey = "spotlightLastCategory"
+
+    @Published var query: String {
         didSet {
             if query != oldValue {
+                defaults.set(query, forKey: Self.lastQueryDefaultsKey)
                 refreshResults(resetSelection: true)
             }
         }
     }
-    @Published var selectedCategory: SpotlightCategory = .all {
+    @Published var selectedCategory: SpotlightCategory {
         didSet {
             if selectedCategory != oldValue {
+                defaults.set(selectedCategory.rawValue, forKey: Self.lastCategoryDefaultsKey)
                 refreshResults(resetSelection: true)
             }
         }
     }
     @Published var selectedIndex: Int = 0
     @Published var focusToken: Int = 0
+    @Published var selectAllToken: Int = 0
     @Published var pendingActionProject: Project?
     @Published var pendingActions: [SpotlightProjectAction] = []
     @Published var selectedActionIndex: Int = 0
@@ -34,6 +40,19 @@ final class SpotlightSearchController: ObservableObject {
         countsByCategory: [:],
         sections: []
     )
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.query = defaults.string(forKey: Self.lastQueryDefaultsKey) ?? ""
+        if let rawCat = defaults.string(forKey: Self.lastCategoryDefaultsKey),
+           let cat = SpotlightCategory(rawValue: rawCat) {
+            self.selectedCategory = cat
+        } else {
+            self.selectedCategory = .all
+        }
+    }
 
     weak var appStore: AppStore?
     weak var listeningStore: ListeningStore?
@@ -98,15 +117,13 @@ final class SpotlightSearchController: ObservableObject {
     }
 
     func prepareForPresentation() {
-        query = ""
-        selectedCategory = .all
-        selectedIndex = 0
         pendingActionProject = nil
         pendingActions = []
         selectedActionIndex = 0
         focusToken &+= 1
+        selectAllToken &+= 1
         ClientWorkManager.shared.refreshDiscoveredClients()
-        refreshResults(resetSelection: true)
+        refreshResults(resetSelection: false)
     }
 
     var isActionMenuPresented: Bool {

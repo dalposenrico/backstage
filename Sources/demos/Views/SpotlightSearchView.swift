@@ -34,16 +34,25 @@ struct SpotlightSearchView: View {
         .padding(12)
         .preferredColorScheme(settings.appearanceMode.colorSchemeOverride)
         .onAppear {
-            focusSearchField()
+            focusSearchField(selectAll: true)
         }
         .onChange(of: controller.focusToken) { _, _ in
-            focusSearchField()
+            focusSearchField(selectAll: false)
+        }
+        .onChange(of: controller.selectAllToken) { _, _ in
+            focusSearchField(selectAll: true)
         }
     }
 
-    private func focusSearchField() {
+    private func focusSearchField(selectAll: Bool = false) {
         DispatchQueue.main.async {
             isSearchFocused = true
+            guard selectAll, !controller.query.isEmpty else { return }
+            DispatchQueue.main.async {
+                if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+                    editor.selectAll(nil)
+                }
+            }
         }
     }
 

@@ -383,4 +383,23 @@ final class SpotlightSearchTests: XCTestCase {
         controller.dismissActionMenu()
         XCTAssertFalse(controller.isActionMenuPresented)
     }
+
+    func testSearchQueryCategoryAndSelectionPersistAcrossReopens() {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+        let controller = SpotlightSearchController(defaults: defaults)
+        controller.query = "Solar"
+        controller.selectedCategory = .projects
+        controller.selectedIndex = 2
+
+        controller.prepareForPresentation()
+        XCTAssertEqual(controller.query, "Solar")
+        XCTAssertEqual(controller.selectedCategory, .projects)
+        XCTAssertFalse(controller.isActionMenuPresented)
+
+        let reloaded = SpotlightSearchController(defaults: defaults)
+        XCTAssertEqual(reloaded.query, "Solar")
+        XCTAssertEqual(reloaded.selectedCategory, .projects)
+    }
 }
