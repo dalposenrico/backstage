@@ -136,6 +136,18 @@ struct ContentView: View {
         .onChange(of: showProjectInspector) { _, isShowing in
             if !isShowing { projectWorkspaceExpanded = false }
         }
+        .onChange(of: settings.isFloatingWidgetActive) { _, isActive in
+            if isActive {
+                openWindow(id: "floating-widget")
+                WindowPresenter.showFloatingWidget(
+                    pinned: settings.isFloatingWidgetPinned,
+                    collapsed: settings.isFloatingWidgetCollapsed
+                )
+            } else {
+                QuickLauncherPanelPresenter.shared.hide()
+                WindowPresenter.hideFloatingWidget()
+            }
+        }
         .background {
             ScheduledFocusCoordinator()
         }

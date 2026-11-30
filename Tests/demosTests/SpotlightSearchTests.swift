@@ -54,6 +54,22 @@ final class SpotlightSearchTests: XCTestCase {
         XCTAssertTrue(reloaded.isEnabled)
     }
 
+    func testQuickAccessTogglesDefaultEnabledAndPersistInSettingsStore() {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+        let settings = SettingsStore(defaults: defaults, refreshApps: false)
+        XCTAssertTrue(settings.isMenuBarExtraEnabled)
+        XCTAssertTrue(settings.isFloatingWidgetActive)
+
+        settings.isMenuBarExtraEnabled = false
+        settings.isFloatingWidgetActive = false
+
+        let reloaded = SettingsStore(defaults: defaults, refreshApps: false)
+        XCTAssertFalse(reloaded.isMenuBarExtraEnabled)
+        XCTAssertFalse(reloaded.isFloatingWidgetActive)
+    }
+
     func testKeySanitizationAndFunctionKeyDetection() {
         XCTAssertEqual(SpotlightHotkeyManager.sanitizeKey("  K "), "k")
         XCTAssertEqual(SpotlightHotkeyManager.sanitizeKey("F5"), "f5")

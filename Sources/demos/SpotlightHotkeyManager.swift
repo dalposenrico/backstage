@@ -24,6 +24,9 @@ final class SpotlightHotkeyManager: ObservableObject {
         didSet {
             defaults.set(isEnabled, forKey: Self.enabledDefaultsKey)
             reinstallHotkeys()
+            if !isEnabled && defaults === UserDefaults.standard {
+                SpotlightPanelPresenter.shared.hide(restorePreviousApp: false, immediate: true)
+            }
         }
     }
 

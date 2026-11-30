@@ -34,6 +34,7 @@ struct SettingsView: View {
 
     @ObservedObject private var clientManager = ClientWorkManager.shared
     @StateObject private var launchAtLogin = LaunchAtLoginManager()
+    @Environment(\.openWindow) private var openWindow
 
     @State private var selectedTab: SettingsTab = .general
     @State private var showingRenameFolderAlert = false
@@ -61,7 +62,7 @@ struct SettingsView: View {
                 .tabItem { Label("Accounts", systemImage: "person.crop.circle") }
                 .tag(SettingsTab.accounts)
         }
-        .frame(width: 520)
+        .frame(width: 580, height: 540)
         .preferredColorScheme(settings.appearanceMode.colorSchemeOverride)
         .alert("Rename Client Work Folder", isPresented: $showingRenameFolderAlert) {
             TextField("Folder Name", text: $renameFolderNameDraft)
@@ -85,9 +86,91 @@ struct SettingsView: View {
 
     // MARK: - General Tab
 
+    private var anyQuickAccessEnabled: Bool {
+        settings.isMenuBarExtraEnabled || settings.isFloatingWidgetActive || spotlightHotkey.isEnabled
+    }
+
+    private var activeQuickAccessCount: Int {
+        [settings.isMenuBarExtraEnabled, settings.isFloatingWidgetActive, spotlightHotkey.isEnabled]
+            .filter { $0 }
+            .count
+    }
+
+    private func setAllQuickAccessEnabled(_ enabled: Bool) {
+        settings.isMenuBarExtraEnabled = enabled
+        setFloatingHUDActive(enabled)
+        spotlightHotkey.isEnabled = enabled
+    }
+
+    private func setFloatingHUDActive(_ active: Bool) {
+        settings.isFloatingWidgetActive = active
+        if active {
+            openWindow(id: "floating-widget")
+            WindowPresenter.showFloatingWidget(
+                pinned: settings.isFloatingWidgetPinned,
+                collapsed: settings.isFloatingWidgetCollapsed
+            )
+        } else {
+            QuickLauncherPanelPresenter.shared.hide()
+            WindowPresenter.hideFloatingWidget()
+        }
+    }
+
     private var generalTab: some View {
         Form {
-            // Music Library
+            // Quick Access & Overlays (Menu Bar, Floating HUD, Spotlight Search)
+            Section {
+                VStack(alignment: .leading, spacing: 2) {
+                    Toggle("Menu Bar Quick Access", isOn: $settings.isMenuBarExtraEnabled)
+                    Text("Show the music-note icon in the macOS menu bar.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Toggle("Floating HUD", isOn: Binding(
+                        get: { settings.isFloatingWidgetActive },
+                        set: { setFloatingHUDActive($0) }
+                    ))
+                    Text("Show the floating studio HUD / puck on top of other windows.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Toggle("Spotlight Search", isOn: $spotlightHotkey.isEnabled)
+                        Spacer()
+                        Button(spotlightHotkey.shortcutDisplayString) {
+                            selectedTab = .shortcuts
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("Customize Spotlight shortcut in Shortcuts")
+                    }
+                    Text("Enable \(spotlightHotkey.shortcutDisplayString) search across projects, playlists, files, clients, and tools.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack {
+                    Text(activeQuickAccessCount == 0
+                         ? "All quick access overlays are turned off"
+                         : "\(activeQuickAccessCount) of 3 active")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(anyQuickAccessEnabled ? "Deactivate All" : "Activate All") {
+                        setAllQuickAccessEnabled(!anyQuickAccessEnabled)
+                    }
+                    .controlSize(.small)
+                }
+            } header: {
+                Label("Quick Access & Overlays", systemImage: "sparkles.rectangle.stack")
+                    .font(.headline)
+            }
+
+            // Music Library & Client Work
             Section {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -118,13 +201,7 @@ struct SettingsView: View {
                     .labelsHidden()
                     .frame(width: 170)
                 }
-            } header: {
-                Label("Music Library", systemImage: "folder")
-                    .font(.headline)
-            }
 
-            // Client Work Directory
-            Section {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 3) {
@@ -203,7 +280,7 @@ struct SettingsView: View {
                     .padding(.top, 2)
                 }
             } header: {
-                Label("Client Work & Mixing/Mastering", systemImage: "person.2")
+                Label("Library & Client Folders", systemImage: "folder")
                     .font(.headline)
             }
 
@@ -333,6 +410,20 @@ struct SettingsView: View {
                 Label("Sidebar Layout", systemImage: "sidebar.left")
                     .font(.headline)
             }
+
+            Section {
+                Picker("HUD Puck Size", selection: $settings.petPuckSize) {
+                    ForEach(PetPuckSize.allCases) { size in
+                        Text(size.displayName).tag(size)
+                    }
+                }
+
+                Toggle("Show active project capsule", isOn: $settings.showPetPuckProjectCapsule)
+                Toggle("Show app icon on puck", isOn: $settings.showAppIconOnPuck)
+            } header: {
+                Label("Floating HUD", systemImage: "pip")
+                    .font(.headline)
+            }
         }
         .formStyle(.grouped)
         .padding(.vertical, 6)
@@ -395,6 +486,16 @@ struct SettingsView: View {
                 Label("Application Selection", systemImage: "pianokeys")
                     .font(.headline)
             }
+
+            Section {
+                Toggle("Notify when Ableton Live finishes loading", isOn: $settings.notifyOnAbletonReady)
+                Text("Posts a macOS notification once a launched Live set is ready.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Label("Session Feedback", systemImage: "bell")
+                    .font(.headline)
+            }
         }
         .formStyle(.grouped)
         .padding(.vertical, 6)
@@ -422,6 +523,7 @@ struct SettingsView: View {
                         SpotlightPanelPresenter.shared.show()
                     }
                     .controlSize(.small)
+                    .disabled(!spotlightHotkey.isEnabled)
 
                     Button("Reset (⌥⌘G)") {
                         spotlightHotkey.resetToDefaults()

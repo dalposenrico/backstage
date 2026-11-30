@@ -153,24 +153,26 @@ struct DawTopNavBar: View {
                 Spacer()
 
                 // Spotlight quick search button
-                Button {
-                    SpotlightPanelPresenter.shared.toggle()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(spotlightHotkey.shortcutDisplayString)
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                if spotlightHotkey.isEnabled {
+                    Button {
+                        SpotlightPanelPresenter.shared.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(spotlightHotkey.shortcutDisplayString)
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        }
+                        .foregroundColor(.secondaryText)
+                        .padding(.horizontal, 8)
+                        .frame(height: 26)
+                        .background(Color.hoverBg, in: Capsule())
+                        .overlay(Capsule().stroke(Color.subtleBorder.opacity(0.6), lineWidth: 0.6))
                     }
-                    .foregroundColor(.secondaryText)
-                    .padding(.horizontal, 8)
-                    .frame(height: 26)
-                    .background(Color.hoverBg, in: Capsule())
-                    .overlay(Capsule().stroke(Color.subtleBorder.opacity(0.6), lineWidth: 0.6))
+                    .buttonStyle(.plain)
+                    .help("Spotlight Search (\(spotlightHotkey.shortcutDisplayString))")
+                    .frame(maxHeight: .infinity, alignment: .center)
                 }
-                .buttonStyle(.plain)
-                .help("Spotlight Search (\(spotlightHotkey.shortcutDisplayString))")
-                .frame(maxHeight: .infinity, alignment: .center)
 
                 // Settings button
                 Button { openSettings() } label: {

@@ -230,6 +230,7 @@ enum AutoOffloadAge: String, CaseIterable, Identifiable {
 
 class SettingsStore: ObservableObject {
     static weak var shared: SettingsStore?
+    private let defaults: UserDefaults
 
     @Published var appearanceMode: AppearanceMode {
         didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "appearanceMode") }
@@ -247,7 +248,10 @@ class SettingsStore: ObservableObject {
         didSet { UserDefaults.standard.set(showInlineWaveforms, forKey: "showInlineWaveforms") }
     }
     @Published var isFloatingWidgetActive: Bool {
-        didSet { UserDefaults.standard.set(isFloatingWidgetActive, forKey: "isFloatingWidgetActive") }
+        didSet { defaults.set(isFloatingWidgetActive, forKey: "isFloatingWidgetActive") }
+    }
+    @Published var isMenuBarExtraEnabled: Bool {
+        didSet { defaults.set(isMenuBarExtraEnabled, forKey: "isMenuBarExtraEnabled") }
     }
     @Published var isFloatingWidgetPinned: Bool {
         didSet { UserDefaults.standard.set(isFloatingWidgetPinned, forKey: "isFloatingWidgetPinned") }
@@ -319,69 +323,80 @@ class SettingsStore: ObservableObject {
         }
     }
 
-    init() {
-        let rawMode  = UserDefaults.standard.string(forKey: "appearanceMode") ?? "system"
-        let rawWidth = UserDefaults.standard.double(forKey: "sidebarWidth")
-        let storedWaveforms = UserDefaults.standard.object(forKey: "showInlineWaveforms") as? Bool
+    init(defaults: UserDefaults = .standard, refreshApps: Bool = true) {
+        self.defaults = defaults
+        let rawMode  = defaults.string(forKey: "appearanceMode") ?? "system"
+        let rawWidth = defaults.double(forKey: "sidebarWidth")
+        let storedWaveforms = defaults.object(forKey: "showInlineWaveforms") as? Bool
 
         appearanceMode = AppearanceMode(rawValue: rawMode) ?? .system
         sidebarWidth   = rawWidth > 0 ? CGFloat(rawWidth) : 260
         showInlineWaveforms = storedWaveforms ?? true
 
-        isAutoOffloadEnabled = UserDefaults.standard.bool(forKey: "isAutoOffloadEnabled")
-        let rawAutoAge = UserDefaults.standard.string(forKey: "autoOffloadThreshold") ?? "3 months"
+        isAutoOffloadEnabled = defaults.bool(forKey: "isAutoOffloadEnabled")
+        let rawAutoAge = defaults.string(forKey: "autoOffloadThreshold") ?? "3 months"
         autoOffloadThreshold = AutoOffloadAge(rawValue: rawAutoAge) ?? .threeMonths
 
-        if let storedActive = UserDefaults.standard.object(forKey: "isFloatingWidgetActive") as? Bool {
+        if let storedActive = defaults.object(forKey: "isFloatingWidgetActive") as? Bool {
             isFloatingWidgetActive = storedActive
         } else {
             isFloatingWidgetActive = true
         }
 
-        if let storedPinned = UserDefaults.standard.object(forKey: "isFloatingWidgetPinned") as? Bool {
+        if let storedMenuBar = defaults.object(forKey: "isMenuBarExtraEnabled") as? Bool {
+            isMenuBarExtraEnabled = storedMenuBar
+        } else {
+            isMenuBarExtraEnabled = true
+        }
+
+        if let storedPinned = defaults.object(forKey: "isFloatingWidgetPinned") as? Bool {
             isFloatingWidgetPinned = storedPinned
         } else {
             isFloatingWidgetPinned = true
         }
 
-        if let storedCollapsed = UserDefaults.standard.object(forKey: "isFloatingWidgetCollapsed") as? Bool {
+        if let storedCollapsed = defaults.object(forKey: "isFloatingWidgetCollapsed") as? Bool {
             isFloatingWidgetCollapsed = storedCollapsed
         } else {
             isFloatingWidgetCollapsed = true
         }
 
-        if let storedDocked = UserDefaults.standard.object(forKey: "isFloatingWidgetDockedAsCube") as? Bool {
+        if let storedDocked = defaults.object(forKey: "isFloatingWidgetDockedAsCube") as? Bool {
             isFloatingWidgetDockedAsCube = storedDocked
         } else {
             isFloatingWidgetDockedAsCube = false
         }
 
-        floatingWidgetDockSide = UserDefaults.standard.string(forKey: "floatingWidgetDockSide") ?? "none"
+        floatingWidgetDockSide = defaults.string(forKey: "floatingWidgetDockSide") ?? "none"
 
-        if let storedAppIcon = UserDefaults.standard.object(forKey: "showAppIconOnPuck") as? Bool {
+        if let storedAppIcon = defaults.object(forKey: "showAppIconOnPuck") as? Bool {
             showAppIconOnPuck = storedAppIcon
         } else {
             showAppIconOnPuck = false
         }
 
-        if let storedCapsule = UserDefaults.standard.object(forKey: "showPetPuckProjectCapsule") as? Bool {
+        if let storedCapsule = defaults.object(forKey: "showPetPuckProjectCapsule") as? Bool {
             showPetPuckProjectCapsule = storedCapsule
         } else {
             showPetPuckProjectCapsule = true
         }
 
-        if let storedNotify = UserDefaults.standard.object(forKey: "notifyOnAbletonReady") as? Bool {
+        if let storedNotify = defaults.object(forKey: "notifyOnAbletonReady") as? Bool {
             notifyOnAbletonReady = storedNotify
         } else {
             notifyOnAbletonReady = true
         }
 
-        let rawPuckSize = UserDefaults.standard.string(forKey: "petPuckSize") ?? "medium"
+        let rawPuckSize = defaults.string(forKey: "petPuckSize") ?? "medium"
         petPuckSize = PetPuckSize(rawValue: rawPuckSize) ?? .medium
 
-        selectedAbletonAppPath = UserDefaults.standard.string(forKey: AbletonAppDetector.defaultsKey) ?? ""
-        Self.shared = self
-        refreshAvailableAbletonApps()
+        selectedAbletonAppPath = defaults.string(forKey: AbletonAppDetector.defaultsKey) ?? ""
+        if defaults === UserDefaults.standard {
+            Self.shared = self
+        }
+        if refreshApps {
+            refreshAvailableAbletonApps()
+        }
     }
 }
 

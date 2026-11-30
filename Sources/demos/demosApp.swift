@@ -99,6 +99,7 @@ struct demosApp: App {
                 Button("Spotlight Search (\(spotlightHotkey.shortcutDisplayString))…") {
                     SpotlightPanelPresenter.shared.toggle()
                 }
+                .disabled(!spotlightHotkey.isEnabled)
 
                 Divider()
 
@@ -326,7 +327,7 @@ struct demosApp: App {
         }
 
         // MARK: - Menu bar extra
-        MenuBarExtra {
+        MenuBarExtra(isInserted: $settings.isMenuBarExtraEnabled) {
             FavouritesMenuView()
                 .environmentObject(store)
                 .environmentObject(settings)
