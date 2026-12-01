@@ -135,6 +135,34 @@ struct SpotlightSearchItem: Identifiable {
     var isPlayable: Bool {
         playableTrack != nil || playablePlaylist != nil
     }
+
+    /// Parent project for project-owned search results (audio exports, .als versions, references).
+    var parentProject: Project? {
+        switch kind {
+        case .audioTrack(_, let project),
+             .abletonVersion(_, let project),
+             .streamingReference(_, let project):
+            return project
+        default:
+            return nil
+        }
+    }
+
+    /// Local file or folder URL exposed for drag-and-drop directly from Spotlight results.
+    var draggableFileURL: URL? {
+        switch kind {
+        case .audioTrack(let track, _):
+            return track.url
+        case .abletonVersion(let version, _):
+            return version.url
+        case .listeningTrack(let track, _):
+            return track.fileExists ? track.url : nil
+        case .libraryFolder(let url, _, _, _):
+            return url
+        default:
+            return nil
+        }
+    }
 }
 
 struct SpotlightSearchSection: Identifiable {

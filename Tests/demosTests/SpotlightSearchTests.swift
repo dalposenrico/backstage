@@ -515,4 +515,73 @@ final class SpotlightSearchTests: XCTestCase {
         let discovered = ClientWorkManager.discoverClientNames(in: tmp)
         XCTAssertEqual(discovered, ["Artist B", "Studio Client A"])
     }
+
+    func testFileResultsExposeParentProjectAndDraggableURL() {
+        let context = makeFixtureContext()
+        let results = SpotlightSearchEngine.search(query: "Solar Drift", category: .files, context: context)
+
+        let audioItem = results.items.first {
+            if case .audioTrack = $0.kind { return true }
+            return false
+        }
+        XCTAssertNotNil(audioItem)
+        XCTAssertEqual(audioItem?.parentProject?.name, "Solar Drift")
+        XCTAssertEqual(audioItem?.draggableFileURL?.lastPathComponent, "Solar Drift Master v3.wav")
+
+        let alsItem = results.items.first {
+            if case .abletonVersion = $0.kind { return true }
+            return false
+        }
+        XCTAssertNotNil(alsItem)
+        XCTAssertEqual(alsItem?.parentProject?.name, "Solar Drift")
+        XCTAssertEqual(alsItem?.draggableFileURL?.lastPathComponent, "Solar Drift v3.als")
+
+        let folderResults = SpotlightSearchEngine.search(query: "2026", category: .files, context: context)
+        let folderItem = folderResults.items.first {
+            if case .libraryFolder = $0.kind { return true }
+            return false
+        }
+        XCTAssertNotNil(folderItem)
+        XCTAssertNil(folderItem?.parentProject)
+        XCTAssertEqual(folderItem?.draggableFileURL?.lastPathComponent, "2026")
+    }
+
+    func testExecuteAudioItemSupportsOpenParentProjectWhileKeepingInstantPlayDefault() {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+        let context = makeFixtureContext()
+        let results = SpotlightSearchEngine.search(query: "Solar Drift Master", category: .files, context: context)
+        guard let audioItem = results.items.first(where: {
+            if case .audioTrack = $0.kind { return true }
+            return false
+        }) else {
+            return XCTFail("Expected audio track search result")
+        }
+
+        let controller = SpotlightSearchController(defaults: defaults)
+        var openedProjects: [String] = []
+        var showedMainWindowCount = 0
+        var dismissCount = 0
+        controller.openProjectInAppAction = { project in
+            openedProjects.append(project.name)
+        }
+        controller.showMainWindowAction = {
+            showedMainWindowCount += 1
+        }
+        controller.onRequestDismiss = { _, _ in
+            dismissCount += 1
+        }
+
+        // Default execute keeps instant play and does not open the project view.
+        controller.execute(audioItem)
+        XCTAssertEqual(dismissCount, 1)
+        XCTAssertTrue(openedProjects.isEmpty)
+
+        // openParentProject opens the parent project in the main window.
+        controller.execute(audioItem, openParentProject: true)
+        XCTAssertEqual(dismissCount, 2)
+        XCTAssertEqual(openedProjects, ["Solar Drift"])
+        XCTAssertEqual(showedMainWindowCount, 1)
+    }
 }

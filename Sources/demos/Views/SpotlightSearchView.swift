@@ -330,7 +330,7 @@ struct SpotlightSearchView: View {
         let isHovered = hoveredID == item.id
         let isPlayingThis = isItemCurrentlyPlaying(item)
 
-        HStack(spacing: 11) {
+        let row = HStack(spacing: 11) {
             itemBadgeIcon(item, isSelected: isSelected)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -358,6 +358,14 @@ struct SpotlightSearchView: View {
 
             Spacer(minLength: 8)
 
+            if item.draggableFileURL != nil {
+                Image(systemName: "circle.grid.2x3.fill")
+                    .font(.system(size: 9.5))
+                    .foregroundColor((isSelected || isHovered) ? .secondaryText : .tertiaryText.opacity(0.45))
+                    .frame(width: 18, height: 26)
+                    .help("Drag file into Ableton Live, Finder, or a playlist")
+            }
+
             if item.isPlayable && (isSelected || isHovered || isPlayingThis) {
                 Button {
                     controller.toggleQuickPlay(for: item)
@@ -372,25 +380,26 @@ struct SpotlightSearchView: View {
                 .help("Quick play / pause (⌥↩)")
             }
 
-            if item.revealURL != nil, (isSelected || isHovered) {
-                Button {
-                    controller.execute(item, revealInFinder: true)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "folder")
-                            .font(.system(size: 10.5, weight: .medium))
-                        if isSelected {
-                            Text("⌘↩")
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        }
-                    }
-                    .foregroundColor(.secondaryText)
-                    .padding(.horizontal, isSelected ? 7 : 0)
-                    .frame(minWidth: 26, minHeight: 26)
-                    .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            if let parentProject = item.parentProject, (isSelected || isHovered) {
+                inlineShortcutButton(
+                    icon: "macwindow",
+                    shortcut: "⇧↩",
+                    isSelected: isSelected,
+                    help: "Open parent project \"\(parentProject.name)\" (⇧↩)"
+                ) {
+                    controller.openParentProject(for: item)
                 }
-                .buttonStyle(.plain)
-                .help("Reveal in Finder (⌘↩)")
+            }
+
+            if item.revealURL != nil, (isSelected || isHovered) {
+                inlineShortcutButton(
+                    icon: "folder",
+                    shortcut: "⌘↩",
+                    isSelected: isSelected,
+                    help: "Reveal in Finder (⌘↩)"
+                ) {
+                    controller.execute(item, revealInFinder: true)
+                }
             }
 
             if isSelected {
@@ -413,7 +422,6 @@ struct SpotlightSearchView: View {
                 .fill(isSelected ? Color.selectedBg : (isHovered ? Color.hoverBg : Color.clear))
         )
         .contentShape(Rectangle())
-        .id(item.id)
         .onHover { over in
             hoveredID = over ? item.id : nil
         }
@@ -423,6 +431,102 @@ struct SpotlightSearchView: View {
             }
             controller.execute(item)
         }
+        .contextMenu {
+            rowContextMenu(for: item)
+        }
+
+        Group {
+            if let dragURL = item.draggableFileURL {
+                row.onDrag {
+                    NSItemProvider(contentsOf: dragURL) ?? NSItemProvider()
+                }
+            } else {
+                row
+            }
+        }
+        .id(item.id)
+    }
+
+    @ViewBuilder
+    private func rowContextMenu(for item: SpotlightSearchItem) -> some View {
+        if let project = item.parentProject {
+            if item.isPlayable {
+                Button {
+                    controller.execute(item)
+                } label: {
+                    Label("Play Audio", systemImage: "play.fill")
+                }
+            }
+
+            Button {
+                controller.openParentProject(for: item)
+            } label: {
+                Label("Open Parent Project (\(project.name))", systemImage: "macwindow")
+            }
+
+            if project.newestAbletonVersion != nil || project.isOffloaded {
+                Button {
+                    controller.executeProjectAction(.openInAbleton, for: project)
+                } label: {
+                    Label("Open Parent Project in Ableton Live", systemImage: "pianokeys")
+                }
+            }
+
+            Button {
+                controller.executeProjectAction(.revealInFinder, for: project)
+            } label: {
+                Label("Show Parent Project in Finder", systemImage: "folder")
+            }
+
+            if item.revealURL != nil {
+                Divider()
+                Button {
+                    controller.execute(item, revealInFinder: true)
+                } label: {
+                    Label("Show File in Finder", systemImage: "doc")
+                }
+            }
+        } else if case .project(let project) = item.kind {
+            ForEach(SpotlightProjectAction.actions(for: project)) { action in
+                Button {
+                    controller.executeProjectAction(action, for: project)
+                } label: {
+                    Label(action.title, systemImage: action.displayIconName(for: project))
+                }
+                .disabled(!action.isEnabled(for: project))
+            }
+        } else if item.revealURL != nil {
+            Button {
+                controller.execute(item, revealInFinder: true)
+            } label: {
+                Label("Show in Finder", systemImage: "folder")
+            }
+        }
+    }
+
+    private func inlineShortcutButton(
+        icon: String,
+        shortcut: String,
+        isSelected: Bool,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5, weight: .medium))
+                if isSelected {
+                    Text(shortcut)
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                }
+            }
+            .foregroundColor(.secondaryText)
+            .padding(.horizontal, isSelected ? 7 : 0)
+            .frame(minWidth: 26, minHeight: 26)
+            .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 
     private func itemBadgeIcon(_ item: SpotlightSearchItem, isSelected: Bool) -> some View {
@@ -467,7 +571,8 @@ struct SpotlightSearchView: View {
     // MARK: - Footer Bar
 
     private var footerBar: some View {
-        HStack(spacing: 14) {
+        let hasParentProject = controller.selectedItem?.parentProject != nil
+        return HStack(spacing: hasParentProject ? 10 : 14) {
             if controller.isActionMenuPresented {
                 footerHint(key: "↑↓", label: "Choose")
                 footerHint(key: "1–\(controller.pendingActions.count)", label: "Pick")
@@ -477,6 +582,9 @@ struct SpotlightSearchView: View {
                 footerHint(key: "↑↓", label: "Navigate")
                 footerHint(key: "↩", label: "Open")
                 footerHint(key: "⌥↩", label: "Play")
+                if hasParentProject {
+                    footerHint(key: "⇧↩", label: "Project")
+                }
                 footerHint(key: "⌘↩", label: "Finder")
                 footerHint(key: "⇥", label: "Filter")
             }

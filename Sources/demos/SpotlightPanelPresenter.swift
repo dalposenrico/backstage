@@ -300,15 +300,27 @@ final class SpotlightSearchController: ObservableObject {
         selectedCategory = all[next]
     }
 
-    func executeSelected(revealInFinder: Bool = false, quickPlay: Bool = false) {
-        guard let item = selectedItem else { return }
-        execute(item, revealInFinder: revealInFinder, quickPlay: quickPlay)
+    func openParentProject(for item: SpotlightSearchItem) {
+        guard let project = item.parentProject else { return }
+        onRequestDismiss?(false, false)
+        openProjectInAppAction(project)
+        showMainWindowAction()
     }
 
-    func execute(_ item: SpotlightSearchItem, revealInFinder: Bool = false, quickPlay: Bool = false) {
+    func executeSelected(revealInFinder: Bool = false, quickPlay: Bool = false, openParentProject: Bool = false) {
+        guard let item = selectedItem else { return }
+        execute(item, revealInFinder: revealInFinder, quickPlay: quickPlay, openParentProject: openParentProject)
+    }
+
+    func execute(_ item: SpotlightSearchItem, revealInFinder: Bool = false, quickPlay: Bool = false, openParentProject: Bool = false) {
         if revealInFinder, let revealURL = item.revealURL {
             onRequestDismiss?(false, true)
             revealInFinderAction(revealURL)
+            return
+        }
+
+        if openParentProject, item.parentProject != nil {
+            self.openParentProject(for: item)
             return
         }
 
@@ -713,6 +725,7 @@ final class SpotlightPanelPresenter: NSObject {
             case kVK_Return, kVK_ANSI_KeypadEnter:
                 let reveal = flags.contains(.command)
                 let quickPlay = flags.contains(.option)
+                let openParent = flags.contains(.shift)
                 if self.controller.isActionMenuPresented {
                     if reveal, let project = self.controller.pendingActionProject {
                         self.controller.executeProjectAction(.revealInFinder, for: project)
@@ -722,7 +735,11 @@ final class SpotlightPanelPresenter: NSObject {
                         self.controller.executePendingAction()
                     }
                 } else {
-                    self.controller.executeSelected(revealInFinder: reveal, quickPlay: quickPlay)
+                    self.controller.executeSelected(
+                        revealInFinder: reveal,
+                        quickPlay: quickPlay,
+                        openParentProject: openParent
+                    )
                 }
                 return nil
 
