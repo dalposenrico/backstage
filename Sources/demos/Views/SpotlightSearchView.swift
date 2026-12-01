@@ -13,6 +13,25 @@ struct SpotlightSearchView: View {
     var body: some View {
         VStack(spacing: 0) {
             searchHeader
+            if controller.shouldShowGenrePopupBar {
+                Divider().background(Color.divider.opacity(0.6))
+                SearchGenreTagPopupBar(
+                    selectedGenres: $controller.selectedGenres,
+                    matchMode: $controller.genreFilterMatchMode,
+                    suggestions: controller.results.matchingGenres,
+                    query: controller.query,
+                    horizontalPadding: 16,
+                    onSelectSuggestion: { genre in
+                        controller.selectGenreTag(genre)
+                    },
+                    onRemoveSelected: { genre in
+                        controller.removeGenreTag(genre)
+                    },
+                    onClearAll: {
+                        controller.clearGenreTags()
+                    }
+                )
+            }
             Divider().background(Color.divider)
             categoryStrip
             Divider().background(Color.divider.opacity(0.6))
@@ -348,6 +367,17 @@ struct SpotlightSearchView: View {
                             .padding(.vertical, 1.5)
                             .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                     }
+
+                    if !item.genres.isEmpty {
+                        ForEach(item.genres.prefix(3), id: \.self) { genre in
+                            ProjectGenrePill(genre: genre, compact: true)
+                        }
+                        if item.genres.count > 3 {
+                            Text("+\(item.genres.count - 3)")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundColor(.tertiaryText)
+                        }
+                    }
                 }
 
                 Text(item.subtitle)
@@ -558,14 +588,22 @@ struct SpotlightSearchView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 20, weight: .light))
                 .foregroundColor(.tertiaryText)
-            Text(controller.query.isEmpty
-                 ? "Start typing to search your studio"
-                 : "No results for \"\(controller.query)\"")
+            Text(emptyMessage)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundColor(.secondaryText)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.vertical, 20)
+    }
+
+    private var emptyMessage: String {
+        if controller.query.isEmpty && controller.selectedGenres.isEmpty {
+            return "Start typing to search your studio"
+        }
+        if controller.query.isEmpty {
+            return "No projects tagged \(controller.selectedGenres.joined(separator: ", "))"
+        }
+        return "No results for \"\(controller.query)\""
     }
 
     // MARK: - Footer Bar

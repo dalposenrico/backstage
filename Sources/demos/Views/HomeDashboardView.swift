@@ -105,16 +105,20 @@ struct HomeDashboardView: View, Equatable {
             clients = rawClients
             personal = rawPersonal
         } else {
-            clients = rawClients.filter {
-                $0.project.name.lowercased().contains(query)
-                    || $0.clientName.lowercased().contains(query)
-                    || ($0.metadata.serviceType?.rawValue.lowercased().contains(query) ?? false)
+            clients = rawClients.filter { item in
+                let genres = item.metadata.genres ?? []
+                return item.project.name.lowercased().contains(query)
+                    || item.clientName.lowercased().contains(query)
+                    || (item.metadata.serviceType?.rawValue.lowercased().contains(query) ?? false)
+                    || genres.contains(where: { $0.lowercased().contains(query) })
             }
-            personal = rawPersonal.filter {
-                $0.project.name.lowercased().contains(query)
-                    || $0.personalCategory.lowercased().contains(query)
-                    || $0.progress.stage.title.lowercased().contains(query)
-                    || $0.progress.nextMove.lowercased().contains(query)
+            personal = rawPersonal.filter { item in
+                let genres = item.metadata.genres ?? []
+                return item.project.name.lowercased().contains(query)
+                    || item.personalCategory.lowercased().contains(query)
+                    || item.progress.stage.title.lowercased().contains(query)
+                    || item.progress.nextMove.lowercased().contains(query)
+                    || genres.contains(where: { $0.lowercased().contains(query) })
             }
         }
 

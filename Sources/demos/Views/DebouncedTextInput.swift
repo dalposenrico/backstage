@@ -8,6 +8,7 @@ struct DebouncedTextField: View {
     private let title: String
     @Binding private var text: String
     private let delayMilliseconds: Int
+    private let onDraftChange: ((String) -> Void)?
     private let onSubmitAction: (() -> Void)?
 
     @State private var draft: String
@@ -18,11 +19,13 @@ struct DebouncedTextField: View {
         _ title: String,
         text: Binding<String>,
         delayMilliseconds: Int = 180,
+        onDraftChange: ((String) -> Void)? = nil,
         onSubmit: (() -> Void)? = nil
     ) {
         self.title = title
         self._text = text
         self.delayMilliseconds = delayMilliseconds
+        self.onDraftChange = onDraftChange
         self.onSubmitAction = onSubmit
         let initial = text.wrappedValue
         self._draft = State(initialValue: initial)
@@ -36,6 +39,7 @@ struct DebouncedTextField: View {
                 onSubmitAction?()
             }
             .onChange(of: draft) { _, newValue in
+                onDraftChange?(newValue)
                 guard newValue != lastCommitted else { return }
                 scheduleCommit(newValue)
             }
@@ -46,6 +50,7 @@ struct DebouncedTextField: View {
                 lastCommitted = newExternal
                 if draft != newExternal {
                     draft = newExternal
+                    onDraftChange?(newExternal)
                 }
             }
             .onDisappear {

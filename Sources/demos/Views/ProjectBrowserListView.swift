@@ -26,6 +26,7 @@ enum ProjectDateFilter: String, CaseIterable, Identifiable {
 private struct ProjectFilterBar: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var settings: SettingsStore
+    @EnvironmentObject var metadataStore: ProjectMetadataStore
     @Binding var stage: ProjectStage?
     @Binding var priority: ProjectPriority?
     @Binding var rating: ProjectRating?
@@ -34,12 +35,46 @@ private struct ProjectFilterBar: View {
     let clear: () -> Void
 
     private var hasFilters: Bool {
-        stage != nil || priority != nil || rating != nil || date != .anytime || rediscoverEnabled || store.selectedSidebarSection == .autoOffloadReady
+        stage != nil || priority != nil || rating != nil || date != .anytime || rediscoverEnabled || !store.selectedGenreFilters.isEmpty || store.selectedSidebarSection == .autoOffloadReady
+    }
+
+    private var availableGenres: [(genre: String, count: Int)] {
+        metadataStore.genreCounts(among: store.visibleProjects)
     }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
+                Menu {
+                    if !store.selectedGenreFilters.isEmpty {
+                        Button("Clear genres") { store.clearGenreFilters() }
+                        Divider()
+                    }
+                    if availableGenres.isEmpty {
+                        Text("No genres tagged yet")
+                    } else {
+                        ForEach(availableGenres, id: \.genre) { item in
+                            let isSelected = store.selectedGenreFilters.contains {
+                                $0.lowercased() == item.genre.lowercased()
+                            }
+                            Button {
+                                store.toggleGenreFilter(item.genre)
+                            } label: {
+                                Label(
+                                    "\(item.genre) (\(item.count))",
+                                    systemImage: isSelected ? "checkmark" : "tag"
+                                )
+                            }
+                        }
+                    }
+                } label: {
+                    let count = store.selectedGenreFilters.count
+                    let title = count == 0
+                        ? "Genre"
+                        : (count == 1 ? store.selectedGenreFilters[0] : "Genres · \(count)")
+                    filterLabel(title, icon: "tag", active: count > 0)
+                }
+
                 Menu {
                     Button("Any stage") { stage = nil }
                     Divider()
@@ -174,13 +209,38 @@ struct ProjectBrowserListView: View {
     @State private var dateFilter: ProjectDateFilter = .anytime
     @State private var rediscoverEnabled = false
     @State private var showFilters = false
+    @FocusState private var isSearchFocused: Bool
+    @State private var liveSearchDraft = ""
 
-    private var hasActiveFilters: Bool {
+    private var hasLocalFilters: Bool {
         stageFilter != nil || priorityFilter != nil || ratingFilter != nil || dateFilter != .anytime || rediscoverEnabled
     }
 
+    private var hasActiveFilters: Bool {
+        hasLocalFilters || !store.selectedGenreFilters.isEmpty
+    }
+
+    private var activeSearchText: String {
+        liveSearchDraft.isEmpty ? store.searchQuery : liveSearchDraft
+    }
+
+    private var matchingSearchGenreSuggestions: [(genre: String, count: Int)] {
+        metadataStore.matchingUsedGenres(
+            for: activeSearchText,
+            among: store.visibleProjects,
+            excluding: store.selectedGenreFilters
+        )
+    }
+
+    private var shouldShowGenrePopupBar: Bool {
+        if !store.selectedGenreFilters.isEmpty { return true }
+        let hasText = !activeSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasText { return !matchingSearchGenreSuggestions.isEmpty }
+        return isSearchFocused && !matchingSearchGenreSuggestions.isEmpty
+    }
+
     private var displayedProjects: [Project] {
-        if !hasActiveFilters {
+        if !hasLocalFilters {
             return store.filteredProjects
         }
         let filtered = store.filteredProjects.filter { project in
@@ -243,14 +303,43 @@ struct ProjectBrowserListView: View {
                 HStack(spacing: 9) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(.secondaryText)
-                    DebouncedTextField("Search projects in \(collectionTitle)", text: $store.searchQuery, delayMilliseconds: 150)
+                        .foregroundColor(activeSearchText.isEmpty && store.selectedGenreFilters.isEmpty ? .secondaryText : .accent)
+                    DebouncedTextField(
+                        "Search projects or genres in \(collectionTitle)",
+                        text: $store.searchQuery,
+                        delayMilliseconds: 150,
+                        onDraftChange: { draft in
+                            liveSearchDraft = draft
+                        }
+                    )
                         .textFieldStyle(.plain)
                         .font(.system(size: 14))
+                        .focused($isSearchFocused)
                         .textContentType(nil)
                         .autocorrectionDisabled(true)
-                    if !store.searchQuery.isEmpty {
-                        Button { store.searchQuery = "" } label: {
+                    if !store.selectedGenreFilters.isEmpty {
+                        Button {
+                            store.clearGenreFilters()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "tag.fill")
+                                    .font(.system(size: 9))
+                                Text("\(store.selectedGenreFilters.count)")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(Color.accent, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Clear selected genre tags")
+                    }
+                    if !store.searchQuery.isEmpty || !liveSearchDraft.isEmpty {
+                        Button {
+                            store.searchQuery = ""
+                            liveSearchDraft = ""
+                        } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundColor(.tertiaryText)
                         }
@@ -258,9 +347,13 @@ struct ProjectBrowserListView: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .frame(maxWidth: 440)
+                .frame(maxWidth: 460)
                 .frame(height: 34)
                 .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9)
+                        .stroke(isSearchFocused ? Color.accent.opacity(0.45) : Color.clear, lineWidth: 1)
+                )
 
                 Spacer(minLength: 10)
 
@@ -356,6 +449,31 @@ struct ProjectBrowserListView: View {
             .background(selectedCategoryColor?.color.opacity(0.055) ?? Color.clear)
 
             Divider().background(Color.divider)
+
+            if shouldShowGenrePopupBar {
+                SearchGenreTagPopupBar(
+                    selectedGenres: $store.selectedGenreFilters,
+                    matchMode: $store.genreFilterMatchMode,
+                    suggestions: matchingSearchGenreSuggestions,
+                    query: activeSearchText,
+                    onSelectSuggestion: { genre in
+                        store.addGenreFilter(genre)
+                        if !activeSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            store.searchQuery = ""
+                            liveSearchDraft = ""
+                        }
+                        isSearchFocused = true
+                    },
+                    onRemoveSelected: { genre in
+                        store.removeGenreFilter(genre)
+                    },
+                    onClearAll: {
+                        store.clearGenreFilters()
+                    }
+                )
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                Divider().background(Color.divider)
+            }
 
             if showFilters || hasActiveFilters {
                 ProjectFilterBar(
@@ -489,6 +607,7 @@ struct ProjectBrowserListView: View {
         ratingFilter = nil
         dateFilter = .anytime
         rediscoverEnabled = false
+        store.clearGenreFilters()
         if store.selectedSidebarSection == .autoOffloadReady {
             store.selectedSidebarSection = .all
         }
@@ -780,6 +899,20 @@ private struct ProjectGalleryView: View {
                             .help("Project options")
                         }
 
+                        let cardGenres = metadataStore.genres(for: project)
+                        if !cardGenres.isEmpty {
+                            HStack(spacing: 4) {
+                                ForEach(cardGenres.prefix(3), id: \.self) { genre in
+                                    ProjectGenrePill(genre: genre, compact: true)
+                                }
+                                if cardGenres.count > 3 {
+                                    Text("+\(cardGenres.count - 3)")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundColor(.tertiaryText)
+                                }
+                            }
+                        }
+
                         if let metadata = artworkStore.metadata(for: project), let creator = metadata.creator {
                             Button("Photo by \(creator)") {
                                 if let source = metadata.sourceURL { NSWorkspace.shared.open(source) }
@@ -914,7 +1047,7 @@ private struct BrowserProjectRow: View {
             }
             .frame(width: compact ? 95 : 120, alignment: .leading)
 
-            // 2. Name column (bold white project name)
+            // 2. Name column (bold white project name + genre pills)
             HStack(spacing: 6) {
                 if let sourceURL = collectionColors.resolvedColorSourceURL(for: project.folderURL),
                    let category = collectionColors.exactColor(for: sourceURL) {
@@ -935,6 +1068,22 @@ private struct BrowserProjectRow: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(Color.accent.opacity(0.14), in: Capsule())
+                }
+
+                let rowGenres = metadataStore.genres(for: project)
+                if !rowGenres.isEmpty {
+                    ForEach(rowGenres.prefix(3), id: \.self) { genre in
+                        ProjectGenrePill(
+                            genre: genre,
+                            compact: true,
+                            onTap: { store.toggleGenreFilter(genre) }
+                        )
+                    }
+                    if rowGenres.count > 3 {
+                        Text("+\(rowGenres.count - 3)")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(.tertiaryText)
+                    }
                 }
             }
             .frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
@@ -1069,6 +1218,21 @@ private struct BrowserProjectRow: View {
             Divider()
             Button(store.favourites.contains(project.folderURL) ? "Remove Favourite" : "Favourite") {
                 store.toggleFavourite(project)
+            }
+            Menu("Genres") {
+                let assigned = metadataStore.genres(for: project)
+                let quickChoices = ProjectGenreCatalog.merged(
+                    assigned,
+                    adding: metadataStore.allUsedGenreNames() + ProjectGenreCatalog.starterGenres
+                )
+                ForEach(quickChoices.prefix(18), id: \.self) { genre in
+                    let isSet = assigned.contains { $0.lowercased() == genre.lowercased() }
+                    Button {
+                        metadataStore.toggleGenre(genre, for: project)
+                    } label: {
+                        Label(genre, systemImage: isSet ? "checkmark" : "tag")
+                    }
+                }
             }
             Button("Reveal in Finder") { NSWorkspace.shared.open(project.folderURL) }
         }

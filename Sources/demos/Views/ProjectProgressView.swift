@@ -69,6 +69,14 @@ struct ProjectProgressSection: View {
                         .foregroundColor(metadata.musicalKey == nil ? .tertiaryText : .secondaryText)
                     ProjectMusicalKeyPicker(project: project)
                 }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    let genres = metadataStore.genres(for: project)
+                    Label(genres.isEmpty ? "GENRES · NOT SET" : "GENRES · \(genres.count)", systemImage: "tag.fill")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(genres.isEmpty ? .tertiaryText : .secondaryText)
+                    ProjectGenreEditorView(project: project)
+                }
             }
 
             Divider().background(Color.divider)

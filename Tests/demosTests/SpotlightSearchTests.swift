@@ -184,9 +184,9 @@ final class SpotlightSearchTests: XCTestCase {
             quickMacros: [quickMacro],
             metadataForProject: { project in
                 if project.folderURL == clientSongFolder {
-                    return ProjectMetadata(projectKind: .client, clientName: "Francisco Luz", serviceType: .mixing)
+                    return ProjectMetadata(projectKind: .client, clientName: "Francisco Luz", serviceType: .mixing, genres: ["Rock", "Indie"])
                 }
-                return ProjectMetadata(projectKind: .personal, personalCategory: "2026")
+                return ProjectMetadata(projectKind: .personal, personalCategory: "2026", genres: ["Electronic", "Ambient"])
             },
             progressForProject: { _ in
                 ProjectProgress(stage: .mix, nextMove: "Tighten sub bass around drop")
@@ -583,5 +583,47 @@ final class SpotlightSearchTests: XCTestCase {
         XCTAssertEqual(dismissCount, 2)
         XCTAssertEqual(openedProjects, ["Solar Drift"])
         XCTAssertEqual(showedMainWindowCount, 1)
+    }
+
+    func testSearchFindsProjectsByGenreAndSupportsMultiGenreFilters() {
+        let ctx = makeFixtureContext()
+
+        // Searching "rock" surfaces the Rock project and proposes "Rock" as a matching genre tag.
+        let rockResults = SpotlightSearchEngine.search(query: "rock", category: .projects, context: ctx)
+        XCTAssertEqual(rockResults.items.map(\.title), ["Midnight Echo"])
+        XCTAssertEqual(rockResults.items.first?.genres, ["Rock", "Indie"])
+        XCTAssertEqual(rockResults.matchingGenres.map(\.genre), ["Rock"])
+
+        // Selecting ["Rock"] with empty query returns all Rock projects (and their exports in .all).
+        let taggedRock = SpotlightSearchEngine.search(
+            query: "",
+            category: .all,
+            context: ctx,
+            selectedGenres: ["Rock"]
+        )
+        XCTAssertEqual(
+            taggedRock.sections.first(where: { $0.category == .projects })?.items.map(\.title),
+            ["Midnight Echo"]
+        )
+        XCTAssertTrue(taggedRock.items.contains(where: { $0.title == "Midnight Echo Mix2" }))
+
+        // Multi-genre filtering with .any vs .all
+        let anyMulti = SpotlightSearchEngine.search(
+            query: "",
+            category: .projects,
+            context: ctx,
+            selectedGenres: ["Rock", "Electronic"],
+            genreMatchMode: .any
+        )
+        XCTAssertEqual(Set(anyMulti.items.map(\.title)), ["Midnight Echo", "Solar Drift"])
+
+        let allMulti = SpotlightSearchEngine.search(
+            query: "",
+            category: .projects,
+            context: ctx,
+            selectedGenres: ["Rock", "Indie"],
+            genreMatchMode: .all
+        )
+        XCTAssertEqual(allMulti.items.map(\.title), ["Midnight Echo"])
     }
 }

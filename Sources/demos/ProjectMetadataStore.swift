@@ -245,26 +245,276 @@ struct ProjectMetadata: Codable {
     var manualDeliverables: [DeliverableItem]? = nil
     var revisions: [ProjectRevisionItem]? = nil
     var personalCategory: String? = nil
+    var genres: [String]? = nil
+}
+
+enum GenreFilterMatchMode: String, CaseIterable, Identifiable {
+    case any = "Any"
+    case all = "All"
+
+    var id: String { rawValue }
+}
+
+enum ProjectGenreCatalog {
+    static let starterGenres: [String] = [
+        "Rock", "Indie", "Pop", "Electronic", "House", "Techno",
+        "Hip-Hop", "Trap", "R&B", "Soul", "Funk", "Jazz",
+        "Blues", "Folk", "Acoustic", "Ambient", "Lo-Fi", "Metal",
+        "Punk", "Alternative", "Synthwave", "Drum & Bass", "Dubstep",
+        "Latin", "Afrobeats", "Reggae", "Classical", "Cinematic",
+        "Experimental", "Dance", "Disco", "Country"
+    ]
+
+    static func normalizeGenre(_ raw: String) -> String? {
+        let collapsed = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+        return collapsed.isEmpty ? nil : collapsed
+    }
+
+    static func splitGenreInput(_ raw: String) -> [String] {
+        raw
+            .components(separatedBy: CharacterSet(charactersIn: ",\n;"))
+            .compactMap(normalizeGenre)
+    }
+
+    static func deduplicated(_ genres: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in genres {
+            guard let normalized = normalizeGenre(raw) else { continue }
+            let key = normalized.lowercased()
+            if seen.insert(key).inserted {
+                result.append(normalized)
+            }
+        }
+        return result
+    }
+
+    static func merged(_ existing: [String], adding newGenres: [String], knownPalette: [String] = []) -> [String] {
+        var canonicalByLower: [String: String] = [:]
+        for item in starterGenres + knownPalette + existing {
+            canonicalByLower[item.lowercased()] = item
+        }
+        var result = deduplicated(existing)
+        var seen = Set(result.map { $0.lowercased() })
+        for raw in newGenres {
+            guard let normalized = normalizeGenre(raw) else { continue }
+            let lower = normalized.lowercased()
+            guard seen.insert(lower).inserted else { continue }
+            result.append(canonicalByLower[lower] ?? normalized)
+        }
+        return result
+    }
+
+    static func matchesSelectedGenres(
+        projectGenres: [String],
+        selectedGenres: [String],
+        matchMode: GenreFilterMatchMode
+    ) -> Bool {
+        let normalizedSelected = deduplicated(selectedGenres).map { $0.lowercased() }
+        guard !normalizedSelected.isEmpty else { return true }
+        let projectSet = Set(projectGenres.compactMap(normalizeGenre).map { $0.lowercased() })
+        switch matchMode {
+        case .any:
+            return normalizedSelected.contains(where: { projectSet.contains($0) })
+        case .all:
+            return normalizedSelected.allSatisfy { projectSet.contains($0) }
+        }
+    }
+
+    static func matchesSearchQuery(
+        projectName: String,
+        projectGenres: [String],
+        query: String
+    ) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        if projectName.localizedCaseInsensitiveContains(trimmed) {
+            return true
+        }
+        if projectGenres.contains(where: { $0.localizedCaseInsensitiveContains(trimmed) }) {
+            return true
+        }
+        let tokens = trimmed
+            .lowercased()
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+        guard tokens.count > 1 else { return false }
+        let combined = ([projectName] + projectGenres).joined(separator: " ").lowercased()
+        return tokens.allSatisfy { combined.contains($0) }
+    }
+
+    static func accentHex(for genre: String) -> String {
+        let palette = [
+            "F97316", // orange
+            "38BDF8", // sky
+            "A78BFA", // violet
+            "34D399", // emerald
+            "F472B6", // pink
+            "FBBF24", // amber
+            "60A5FA", // blue
+            "FB7185", // rose
+            "2DD4BF", // teal
+            "C084FC"  // purple
+        ]
+        let lower = genre.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var hash: UInt64 = 5381
+        for byte in lower.utf8 {
+            hash = ((hash << 5) &+ hash) &+ UInt64(byte)
+        }
+        return palette[Int(hash % UInt64(palette.count))]
+    }
 }
 
 @MainActor
 final class ProjectMetadataStore: ObservableObject {
+    static weak var shared: ProjectMetadataStore?
     @Published private var values: [String: ProjectMetadata] = [:]
     private let fileURL: URL
 
-    init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let directory = support.appendingPathComponent("Backstage", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        fileURL = directory.appendingPathComponent("project-metadata.json")
-        if let data = try? Data(contentsOf: fileURL),
+    init(fileURL: URL? = nil, registerShared: Bool = true) {
+        if let fileURL {
+            try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            self.fileURL = fileURL
+        } else {
+            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            let directory = support.appendingPathComponent("Backstage", isDirectory: true)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            self.fileURL = directory.appendingPathComponent("project-metadata.json")
+        }
+        if let data = try? Data(contentsOf: self.fileURL),
            let saved = try? JSONDecoder().decode([String: ProjectMetadata].self, from: data) {
             values = saved
+        }
+        if registerShared {
+            Self.shared = self
         }
     }
 
     func metadata(for project: Project) -> ProjectMetadata {
         values[project.folderURL.path] ?? ProjectMetadata()
+    }
+
+    func genres(for project: Project) -> [String] {
+        values[project.folderURL.path]?.genres ?? []
+    }
+
+    func setGenres(_ genres: [String], for project: Project) {
+        let cleaned = ProjectGenreCatalog.deduplicated(genres)
+        update(project) { $0.genres = cleaned.isEmpty ? nil : cleaned }
+    }
+
+    func addGenre(_ rawInput: String, for project: Project) {
+        let newTags = ProjectGenreCatalog.splitGenreInput(rawInput)
+        guard !newTags.isEmpty else { return }
+        let known = allUsedGenreNames()
+        update(project) { meta in
+            let merged = ProjectGenreCatalog.merged(meta.genres ?? [], adding: newTags, knownPalette: known)
+            meta.genres = merged.isEmpty ? nil : merged
+        }
+    }
+
+    func removeGenre(_ genre: String, for project: Project) {
+        let target = genre.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        update(project) { meta in
+            let remaining = (meta.genres ?? []).filter { $0.lowercased() != target }
+            meta.genres = remaining.isEmpty ? nil : remaining
+        }
+    }
+
+    func toggleGenre(_ genre: String, for project: Project) {
+        let target = genre.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let current = genres(for: project)
+        if current.contains(where: { $0.lowercased() == target }) {
+            removeGenre(genre, for: project)
+        } else {
+            addGenre(genre, for: project)
+        }
+    }
+
+    func allUsedGenreNames() -> [String] {
+        genreCounts(among: nil).map(\.genre)
+    }
+
+    func genreCounts(among projects: [Project]?) -> [(genre: String, count: Int)] {
+        var countsByLower: [String: (label: String, count: Int)] = [:]
+        let genreLists: [[String]]
+        if let projects {
+            genreLists = projects.map { genres(for: $0) }
+        } else {
+            genreLists = values.values.compactMap(\.genres)
+        }
+
+        for list in genreLists {
+            let uniqueForProject = ProjectGenreCatalog.deduplicated(list)
+            for genre in uniqueForProject {
+                let lower = genre.lowercased()
+                if var existing = countsByLower[lower] {
+                    existing.count += 1
+                    countsByLower[lower] = existing
+                } else {
+                    countsByLower[lower] = (genre, 1)
+                }
+            }
+        }
+
+        return countsByLower.values
+            .map { (genre: $0.label, count: $0.count) }
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.genre.localizedCaseInsensitiveCompare(rhs.genre) == .orderedAscending
+            }
+    }
+
+    func matchingUsedGenres(
+        for query: String,
+        among projects: [Project]?,
+        excluding selected: [String] = []
+    ) -> [(genre: String, count: Int)] {
+        let excludedLower = Set(selected.compactMap(ProjectGenreCatalog.normalizeGenre).map { $0.lowercased() })
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tokens = trimmed.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let used = genreCounts(among: projects).filter { !excludedLower.contains($0.genre.lowercased()) }
+        guard !trimmed.isEmpty else { return used }
+
+        return used
+            .filter { entry in
+                if entry.genre.localizedCaseInsensitiveContains(trimmed) { return true }
+                return tokens.contains { token in
+                    token.count >= 2 && entry.genre.localizedCaseInsensitiveContains(token)
+                }
+            }
+            .sorted { lhs, rhs in
+                let lowerQuery = trimmed.lowercased()
+                let lExact = lhs.genre.lowercased() == lowerQuery
+                let rExact = rhs.genre.lowercased() == lowerQuery
+                if lExact != rExact { return lExact }
+                let lPrefix = lhs.genre.lowercased().hasPrefix(lowerQuery)
+                let rPrefix = rhs.genre.lowercased().hasPrefix(lowerQuery)
+                if lPrefix != rPrefix { return lPrefix }
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.genre.localizedCaseInsensitiveCompare(rhs.genre) == .orderedAscending
+            }
+    }
+
+    func suggestedGenres(for query: String, excluding current: [String]) -> [String] {
+        let excluded = Set(current.compactMap(ProjectGenreCatalog.normalizeGenre).map { $0.lowercased() })
+        let used = allUsedGenreNames()
+        let pool = ProjectGenreCatalog.merged(used, adding: ProjectGenreCatalog.starterGenres)
+            .filter { !excluded.contains($0.lowercased()) }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return pool }
+        return pool
+            .filter { $0.localizedCaseInsensitiveContains(trimmed) }
+            .sorted { lhs, rhs in
+                let lower = trimmed.lowercased()
+                let lPrefix = lhs.lowercased().hasPrefix(lower)
+                let rPrefix = rhs.lowercased().hasPrefix(lower)
+                if lPrefix != rPrefix { return lPrefix }
+                return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
+            }
     }
 
     func setRating(_ rating: ProjectRating?, for project: Project) {
@@ -469,6 +719,9 @@ final class ProjectMetadataStore: ObservableObject {
     }
 
     private func save() {
+        if Self.shared === self {
+            AppStore.shared?.invalidateFilteredProjectsCache()
+        }
         guard let data = try? JSONEncoder().encode(values) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }

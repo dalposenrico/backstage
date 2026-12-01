@@ -29,6 +29,20 @@ final class SpotlightSearchController: ObservableObject {
             }
         }
     }
+    @Published var selectedGenres: [String] = [] {
+        didSet {
+            if selectedGenres != oldValue {
+                refreshResults(resetSelection: true)
+            }
+        }
+    }
+    @Published var genreFilterMatchMode: GenreFilterMatchMode = .any {
+        didSet {
+            if genreFilterMatchMode != oldValue {
+                refreshResults(resetSelection: true)
+            }
+        }
+    }
     @Published var selectedIndex: Int = 0
     @Published var focusToken: Int = 0
     @Published var selectAllToken: Int = 0
@@ -131,6 +145,29 @@ final class SpotlightSearchController: ObservableObject {
 
     var isActionMenuPresented: Bool {
         pendingActionProject != nil && !pendingActions.isEmpty
+    }
+
+    var shouldShowGenrePopupBar: Bool {
+        !selectedGenres.isEmpty || !results.matchingGenres.isEmpty
+    }
+
+    func selectGenreTag(_ genre: String) {
+        selectedGenres = ProjectGenreCatalog.merged(selectedGenres, adding: [genre])
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            query = ""
+        }
+        focusToken &+= 1
+    }
+
+    func removeGenreTag(_ genre: String) {
+        let target = genre.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        selectedGenres.removeAll { $0.lowercased() == target }
+        focusToken &+= 1
+    }
+
+    func clearGenreTags() {
+        selectedGenres.removeAll()
+        focusToken &+= 1
     }
 
     func presentActionMenu(for project: Project) {
@@ -263,7 +300,9 @@ final class SpotlightSearchController: ObservableObject {
         results = SpotlightSearchEngine.search(
             query: query,
             category: selectedCategory,
-            context: context
+            context: context,
+            selectedGenres: selectedGenres,
+            genreMatchMode: genreFilterMatchMode
         )
 
         if resetSelection {
@@ -651,16 +690,17 @@ final class SpotlightPanelPresenter: NSObject {
     private func desiredPanelHeight() -> CGFloat {
         let count = controller.results.items.count
         let sectionCount = controller.results.sections.count
-        let minRequired: CGFloat = controller.isActionMenuPresented ? 372 : 220
+        let genreStripHeight: CGFloat = controller.shouldShowGenrePopupBar ? 34 : 0
+        let minRequired: CGFloat = (controller.isActionMenuPresented ? 372 : 220) + genreStripHeight
         if count == 0 {
-            return max(192, minRequired)
+            return max(192 + genreStripHeight, minRequired)
         }
-        let headerAndSearch: CGFloat = 104
+        let headerAndSearch: CGFloat = 104 + genreStripHeight
         let footer: CGFloat = 34
         let rowsHeight = CGFloat(count) * 48
         let sectionHeadersHeight = controller.selectedCategory == .all ? CGFloat(sectionCount) * 24 : 0
         let raw = headerAndSearch + rowsHeight + sectionHeadersHeight + footer + 14
-        return min(max(raw, minRequired), 530)
+        return min(max(raw, minRequired), 560)
     }
 
     private func updatePanelHeight() {

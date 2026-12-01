@@ -63,6 +63,13 @@ struct ProjectDetailsPanel: View {
                                 }
                             }
 
+                            VStack(alignment: .leading, spacing: 5) {
+                                let genres = metadataStore.genres(for: project)
+                                Text(genres.isEmpty ? "GENRES · NOT SET" : "GENRES · \(genres.count)").detailLabel()
+                                ProjectGenreEditorView(project: project)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
                             HStack {
                                 Text("Production stage")
                                 Spacer()

@@ -187,6 +187,8 @@ struct TrackListView: View {
                             tooltip: "Project Content"
                         )
 
+                        ProjectGenreEditorView(project: project, emptyLabel: "Add genre", singleRow: true)
+
                         if !project.tags.isEmpty {
                             ForEach(project.tags, id: \.self) { tag in
                                 if let color = Color.finderTagColor(tag) {

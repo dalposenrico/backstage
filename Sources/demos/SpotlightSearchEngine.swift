@@ -124,6 +124,7 @@ struct SpotlightSearchItem: Identifiable {
     let title: String
     let subtitle: String
     let badge: String?
+    let genres: [String]
     let iconName: String
     let accentHex: String?
     let actionHint: String
@@ -131,6 +132,38 @@ struct SpotlightSearchItem: Identifiable {
     let playableTrack: Track?
     let playablePlaylist: ListeningPlaylist?
     let score: Int
+
+    init(
+        id: String,
+        category: SpotlightCategory,
+        kind: SpotlightItemKind,
+        title: String,
+        subtitle: String,
+        badge: String?,
+        genres: [String] = [],
+        iconName: String,
+        accentHex: String?,
+        actionHint: String,
+        revealURL: URL?,
+        playableTrack: Track?,
+        playablePlaylist: ListeningPlaylist?,
+        score: Int
+    ) {
+        self.id = id
+        self.category = category
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.badge = badge
+        self.genres = genres
+        self.iconName = iconName
+        self.accentHex = accentHex
+        self.actionHint = actionHint
+        self.revealURL = revealURL
+        self.playableTrack = playableTrack
+        self.playablePlaylist = playablePlaylist
+        self.score = score
+    }
 
     var isPlayable: Bool {
         playableTrack != nil || playablePlaylist != nil
@@ -230,6 +263,19 @@ struct SpotlightSearchResults {
     let items: [SpotlightSearchItem]
     let countsByCategory: [SpotlightCategory: Int]
     let sections: [SpotlightSearchSection]
+    let matchingGenres: [(genre: String, count: Int)]
+
+    init(
+        items: [SpotlightSearchItem],
+        countsByCategory: [SpotlightCategory: Int],
+        sections: [SpotlightSearchSection],
+        matchingGenres: [(genre: String, count: Int)] = []
+    ) {
+        self.items = items
+        self.countsByCategory = countsByCategory
+        self.sections = sections
+        self.matchingGenres = matchingGenres
+    }
 }
 
 enum SpotlightSearchEngine {
@@ -240,15 +286,32 @@ enum SpotlightSearchEngine {
     static func search(
         query rawQuery: String,
         category: SpotlightCategory,
-        context: SpotlightSearchContext
+        context: SpotlightSearchContext,
+        selectedGenres: [String] = [],
+        genreMatchMode: GenreFilterMatchMode = .any
     ) -> SpotlightSearchResults {
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedSelectedGenres = ProjectGenreCatalog.deduplicated(selectedGenres)
+        let matchingGenres = computeMatchingGenres(
+            query: query,
+            context: context,
+            excluding: normalizedSelectedGenres
+        )
 
         let allCandidates: [SpotlightSearchItem]
         if query.isEmpty {
-            allCandidates = buildQuickJumpItems(context: context)
+            allCandidates = buildQuickJumpItems(
+                context: context,
+                selectedGenres: normalizedSelectedGenres,
+                genreMatchMode: genreMatchMode
+            )
         } else {
-            allCandidates = buildMatchedItems(query: query, context: context)
+            allCandidates = buildMatchedItems(
+                query: query,
+                context: context,
+                selectedGenres: normalizedSelectedGenres,
+                genreMatchMode: genreMatchMode
+            )
         }
 
         var counts: [SpotlightCategory: Int] = [:]
@@ -268,7 +331,12 @@ enum SpotlightSearchEngine {
             var builtSections: [SpotlightSearchSection] = []
             var flattened: [SpotlightSearchItem] = []
 
-            let limitPerGroup = query.isEmpty ? 4 : maxPerCategoryInAll
+            let limitPerGroup: Int
+            if !normalizedSelectedGenres.isEmpty {
+                limitPerGroup = maxInSpecificCategory
+            } else {
+                limitPerGroup = query.isEmpty ? 4 : maxPerCategoryInAll
+            }
             for cat in orderedCategories {
                 let catItems = allCandidates
                     .filter { $0.category == cat }
@@ -294,30 +362,109 @@ enum SpotlightSearchEngine {
         return SpotlightSearchResults(
             items: filteredItems,
             countsByCategory: counts,
-            sections: sections
+            sections: sections,
+            matchingGenres: matchingGenres
         )
+    }
+
+    private static func computeMatchingGenres(
+        query: String,
+        context: SpotlightSearchContext,
+        excluding selectedGenres: [String]
+    ) -> [(genre: String, count: Int)] {
+        var countsByLower: [String: (label: String, count: Int)] = [:]
+        for project in context.projects {
+            let genres = ProjectGenreCatalog.deduplicated(context.metadataForProject(project).genres ?? [])
+            for genre in genres {
+                let lower = genre.lowercased()
+                if var entry = countsByLower[lower] {
+                    entry.count += 1
+                    countsByLower[lower] = entry
+                } else {
+                    countsByLower[lower] = (genre, 1)
+                }
+            }
+        }
+
+        let excludedLower = Set(selectedGenres.map { $0.lowercased() })
+        let used = countsByLower.values
+            .filter { !excludedLower.contains($0.label.lowercased()) }
+            .map { (genre: $0.label, count: $0.count) }
+
+        guard !query.isEmpty else {
+            return used.sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.genre.localizedCaseInsensitiveCompare(rhs.genre) == .orderedAscending
+            }
+        }
+
+        let tokens = query.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        return used
+            .filter { entry in
+                if entry.genre.localizedCaseInsensitiveContains(query) { return true }
+                return tokens.contains { token in
+                    token.count >= 2 && entry.genre.localizedCaseInsensitiveContains(token)
+                }
+            }
+            .sorted { lhs, rhs in
+                let lowerQuery = query.lowercased()
+                let lExact = lhs.genre.lowercased() == lowerQuery
+                let rExact = rhs.genre.lowercased() == lowerQuery
+                if lExact != rExact { return lExact }
+                let lPrefix = lhs.genre.lowercased().hasPrefix(lowerQuery)
+                let rPrefix = rhs.genre.lowercased().hasPrefix(lowerQuery)
+                if lPrefix != rPrefix { return lPrefix }
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.genre.localizedCaseInsensitiveCompare(rhs.genre) == .orderedAscending
+            }
     }
 
     // MARK: - Empty Query (Quick Jump)
 
-    private static func buildQuickJumpItems(context: SpotlightSearchContext) -> [SpotlightSearchItem] {
+    private static func buildQuickJumpItems(
+        context: SpotlightSearchContext,
+        selectedGenres: [String],
+        genreMatchMode: GenreFilterMatchMode
+    ) -> [SpotlightSearchItem] {
         var items: [SpotlightSearchItem] = []
 
+        let matchingProjects = context.projects.filter { project in
+            ProjectGenreCatalog.matchesSelectedGenres(
+                projectGenres: context.metadataForProject(project).genres ?? [],
+                selectedGenres: selectedGenres,
+                matchMode: genreMatchMode
+            )
+        }
+
         // Recent & favourite projects
-        let sortedProjects = context.projects.sorted { lhs, rhs in
+        let sortedProjects = matchingProjects.sorted { lhs, rhs in
             let lFav = context.favourites.contains(lhs.folderURL)
             let rFav = context.favourites.contains(rhs.folderURL)
             if lFav != rFav { return lFav }
             return lhs.latestModification > rhs.latestModification
         }
 
-        for (idx, project) in sortedProjects.prefix(6).enumerated() {
+        let projectLimit = selectedGenres.isEmpty ? 6 : maxInSpecificCategory
+        for (idx, project) in sortedProjects.prefix(projectLimit).enumerated() {
             items.append(makeProjectItem(
                 project: project,
                 context: context,
                 matchContext: nil,
                 score: 1000 - idx
             ))
+        }
+
+        if !selectedGenres.isEmpty {
+            let exports = sortedProjects
+                .compactMap { project -> (Track, Project)? in
+                    guard let track = project.sortedTracks.first else { return nil }
+                    return (track, project)
+                }
+                .prefix(8)
+            for (idx, pair) in exports.enumerated() {
+                items.append(makeAudioTrackItem(track: pair.0, project: pair.1, score: 800 - idx))
+            }
+            return items
         }
 
         // Playlists (pinned first, then recently updated)
@@ -356,7 +503,12 @@ enum SpotlightSearchEngine {
 
     // MARK: - Query Matching
 
-    private static func buildMatchedItems(query: String, context: SpotlightSearchContext) -> [SpotlightSearchItem] {
+    private static func buildMatchedItems(
+        query: String,
+        context: SpotlightSearchContext,
+        selectedGenres: [String],
+        genreMatchMode: GenreFilterMatchMode
+    ) -> [SpotlightSearchItem] {
         let tokens = query
             .lowercased()
             .split(whereSeparator: { $0.isWhitespace })
@@ -368,6 +520,14 @@ enum SpotlightSearchEngine {
         // 1. Projects
         for project in context.projects {
             let meta = context.metadataForProject(project)
+            let projectGenres = meta.genres ?? []
+            if !selectedGenres.isEmpty && !ProjectGenreCatalog.matchesSelectedGenres(
+                projectGenres: projectGenres,
+                selectedGenres: selectedGenres,
+                matchMode: genreMatchMode
+            ) {
+                continue
+            }
             let progress = context.progressForProject(project)
             let note = context.noteForProject(project)
             let todos = context.todosForProject(project)
@@ -375,6 +535,14 @@ enum SpotlightSearchEngine {
 
             var bestScore = scoreText(project.name, query: query, tokens: tokens, weight: 120)
             var matchHint: String?
+
+            for genre in projectGenres {
+                let s = scoreText(genre, query: query, tokens: tokens, weight: 95)
+                if s > bestScore {
+                    bestScore = s
+                    matchHint = "Genre: \(genre)"
+                }
+            }
 
             if let client = meta.clientName, !client.isEmpty {
                 let s = scoreText(client, query: query, tokens: tokens, weight: 80)
@@ -459,6 +627,7 @@ enum SpotlightSearchEngine {
             if bestScore == 0 && tokens.count > 1 {
                 let combined = [
                     project.name,
+                    (meta.genres ?? []).joined(separator: " "),
                     meta.clientName ?? "",
                     meta.personalCategory ?? "",
                     project.bpmLabel.map { "\($0) bpm" } ?? "",
@@ -572,6 +741,13 @@ enum SpotlightSearchEngine {
 
         // 3. Files: Audio Exports, Ableton Sets (.als), and Library Folders
         for project in context.projects {
+            if !selectedGenres.isEmpty && !ProjectGenreCatalog.matchesSelectedGenres(
+                projectGenres: context.metadataForProject(project).genres ?? [],
+                selectedGenres: selectedGenres,
+                matchMode: genreMatchMode
+            ) {
+                continue
+            }
             for track in project.sortedTracks {
                 let nameScore = scoreText(track.displayName, query: query, tokens: tokens, weight: 98)
                 let fileScore = scoreText(track.url.lastPathComponent, query: query, tokens: tokens, weight: 92)
@@ -745,6 +921,7 @@ enum SpotlightSearchEngine {
             title: project.name,
             subtitle: subtitleParts.joined(separator: " · "),
             badge: isFav ? "★ Favourite" : (project.isOffloaded ? "Offloaded" : nil),
+            genres: meta.genres ?? [],
             iconName: "waveform",
             accentHex: "7EB1FF",
             actionHint: "Open…",

@@ -28,9 +28,10 @@ struct SidebarView: View {
 
             // ── Search bar (DAWbro style) ───────────────────────────────────
             HStack(spacing: 6) {
-                if !store.searchQuery.isEmpty || store.selectedProject != nil {
+                if !store.searchQuery.isEmpty || !store.selectedGenreFilters.isEmpty || store.selectedProject != nil {
                     Button {
                         store.searchQuery = ""
+                        store.clearGenreFilters()
                         store.selectedProject = nil
                     } label: {
                         Image(systemName: "chevron.left")

@@ -114,6 +114,34 @@ class AppStore: ObservableObject {
     @Published var searchQuery = "" {
         didSet { invalidateFilteredProjectsCache() }
     }
+    @Published var selectedGenreFilters: [String] = [] {
+        didSet { invalidateFilteredProjectsCache() }
+    }
+    @Published var genreFilterMatchMode: GenreFilterMatchMode = .any {
+        didSet { invalidateFilteredProjectsCache() }
+    }
+
+    func addGenreFilter(_ genre: String) {
+        selectedGenreFilters = ProjectGenreCatalog.merged(selectedGenreFilters, adding: [genre])
+    }
+
+    func removeGenreFilter(_ genre: String) {
+        let target = genre.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        selectedGenreFilters.removeAll { $0.lowercased() == target }
+    }
+
+    func toggleGenreFilter(_ genre: String) {
+        let target = genre.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if selectedGenreFilters.contains(where: { $0.lowercased() == target }) {
+            removeGenreFilter(genre)
+        } else {
+            addGenreFilter(genre)
+        }
+    }
+
+    func clearGenreFilters() {
+        selectedGenreFilters.removeAll()
+    }
     @Published var selectedCollectionURL: URL? {
         didSet {
             if let selectedCollectionURL {
@@ -358,8 +386,25 @@ class AppStore: ObservableObject {
         let visibleCollectionProjects = showHidden
             ? baseList
             : baseList.filter { !isProjectHidden($0) }
-        let base = searchQuery.isEmpty ? visibleCollectionProjects : visibleCollectionProjects.filter {
-            $0.name.localizedCaseInsensitiveContains(searchQuery)
+        let metadataStore = ProjectMetadataStore.shared
+        let genreFiltered = selectedGenreFilters.isEmpty
+            ? visibleCollectionProjects
+            : visibleCollectionProjects.filter { project in
+                let projectGenres = metadataStore?.genres(for: project) ?? []
+                return ProjectGenreCatalog.matchesSelectedGenres(
+                    projectGenres: projectGenres,
+                    selectedGenres: selectedGenreFilters,
+                    matchMode: genreFilterMatchMode
+                )
+            }
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmedQuery.isEmpty ? genreFiltered : genreFiltered.filter { project in
+            let projectGenres = metadataStore?.genres(for: project) ?? []
+            return ProjectGenreCatalog.matchesSearchQuery(
+                projectName: project.name,
+                projectGenres: projectGenres,
+                query: trimmedQuery
+            )
         }
         let result: [Project]
         switch sortOrder {
