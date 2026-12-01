@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,25 @@ STAGE_TITLES = {
     5: "Done",
     6: "Master",
 }
+
+STAGE_BY_TITLE = {title: code for code, title in STAGE_TITLES.items()}
+
+
+def iso_to_swift_date(value: Any) -> float | None:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = dt.datetime.fromisoformat(raw)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=dt.timezone.utc)
+        return parsed.timestamp() - APPLE_EPOCH_OFFSET
+    except ValueError:
+        return None
 
 
 def parse_ableton_log_timestamp(raw: str) -> dt.datetime | None:
@@ -578,12 +598,21 @@ def load_sync_config(config_path: Path) -> tuple[str, str]:
     return url, token
 
 
-def upload_snapshot(sync_url: str, sync_token: str, snapshot: dict[str, Any]) -> dict[str, Any]:
+def upload_snapshot(
+    sync_url: str,
+    sync_token: str,
+    snapshot: dict[str, Any],
+    ack_mutation_ids: list[str] | None = None,
+) -> dict[str, Any]:
     endpoint = sync_url.rstrip("/")
     if not endpoint.endswith("/sync"):
         endpoint = f"{endpoint}/sync"
 
-    body = json.dumps(snapshot, separators=(",", ":")).encode("utf-8")
+    payload = dict(snapshot)
+    if ack_mutation_ids:
+        payload["ackMutationIds"] = ack_mutation_ids
+
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     req = urllib.request.Request(
         endpoint,
         data=body,
@@ -596,6 +625,393 @@ def upload_snapshot(sync_url: str, sync_token: str, snapshot: dict[str, Any]) ->
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_pending_mutations(sync_url: str, sync_token: str) -> list[dict[str, Any]]:
+    base = sync_url.rstrip("/")
+    if base.endswith("/sync"):
+        base = base[:-5]
+    endpoint = f"{base}/pending"
+
+    req = urllib.request.Request(
+        endpoint,
+        method="GET",
+        headers={
+            "Authorization": f"Bearer {sync_token}",
+            "User-Agent": "goodvibrations-grok-sync/1.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+        pending = data.get("pending")
+        return pending if isinstance(pending, list) else []
+
+
+def is_app_running() -> bool:
+    try:
+        res = subprocess.run(["pgrep", "-x", "demos"], capture_output=True, timeout=3)
+        return res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def atomic_write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, path)
+
+
+def resolve_disk_project_path(
+    mutation: dict[str, Any],
+    raw_projects: list[dict[str, Any]],
+    root_path: str | None,
+) -> str | None:
+    rel = str(mutation.get("relativePath") or "").strip().strip("/")
+    name = str(mutation.get("projectName") or "").strip()
+
+    if rel and root_path:
+        candidate = str((Path(root_path) / rel)).rstrip("/")
+        for proj in raw_projects:
+            folder = extract_path(proj.get("folderURL"))
+            if folder and folder.rstrip("/") == candidate:
+                return folder
+
+    if name:
+        for proj in raw_projects:
+            if str(proj.get("name") or "").strip().lower() == name.lower():
+                folder = extract_path(proj.get("folderURL"))
+                if folder:
+                    return folder
+
+    if rel:
+        suffix = "/" + rel
+        for proj in raw_projects:
+            folder = extract_path(proj.get("folderURL"))
+            if folder and folder.rstrip("/").endswith(suffix):
+                return folder
+
+    return None
+
+
+def match_title_index(items: list[dict[str, Any]], title: str) -> int | None:
+    needle = title.strip().lower()
+    if not needle:
+        return None
+    for idx, item in enumerate(items):
+        if str(item.get("title") or "").strip().lower() == needle:
+            return idx
+    for idx, item in enumerate(items):
+        if needle in str(item.get("title") or "").lower():
+            return idx
+    return None
+
+
+def apply_mutations_to_disk(data_dir: Path, mutations: list[dict[str, Any]]) -> list[str]:
+    """Apply pending mutations directly to Backstage JSON files when app is closed."""
+    if not mutations:
+        return []
+
+    library = load_json(data_dir / "library-snapshot.json", {})
+    root_path = extract_path(library.get("rootPath")) if isinstance(library, dict) else None
+    raw_projects = (
+        flatten_projects(library.get("folderTree", []))
+        if isinstance(library, dict) and isinstance(library.get("folderTree"), list)
+        else []
+    )
+
+    progress_path = data_dir / "project-progress.json"
+    notes_path = data_dir / "project-notes.json"
+    todos_path = data_dir / "project-todos.json"
+    metadata_path = data_dir / "project-metadata.json"
+    favorites_path = data_dir / "favorites.json"
+    daily_focus_path = data_dir / "daily-focus.json"
+
+    progress_map = load_json(progress_path, {})
+    notes_map = load_json(notes_path, {})
+    todos_map = load_json(todos_path, {})
+    metadata_map = load_json(metadata_path, {})
+    favorites_list = load_json(favorites_path, [])
+    daily_focus = load_json(daily_focus_path, [])
+
+    if not isinstance(progress_map, dict):
+        progress_map = {}
+    if not isinstance(notes_map, dict):
+        notes_map = {}
+    if not isinstance(todos_map, dict):
+        todos_map = {}
+    if not isinstance(metadata_map, dict):
+        metadata_map = {}
+    if not isinstance(favorites_list, list):
+        favorites_list = []
+    if not isinstance(daily_focus, list):
+        daily_focus = []
+
+    dirty = set()
+    applied_ids: list[str] = []
+
+    for mut in mutations:
+        mut_id = mut.get("id")
+        tool = mut.get("tool")
+        if not isinstance(mut_id, str) or not mut_id:
+            continue
+
+        if tool == "update_project":
+            proj_path = resolve_disk_project_path(mut, raw_projects, root_path)
+            fields = mut.get("fields") or {}
+            if not proj_path or not isinstance(fields, dict):
+                applied_ids.append(mut_id)
+                continue
+
+            if "stage" in fields or "nextMove" in fields:
+                entry = progress_map.get(proj_path)
+                if not isinstance(entry, dict):
+                    entry = {"stage": 1, "nextMove": "", "sparkRating": 0, "isFocused": False, "stageChangedAt": iso_to_swift_date(mut.get("timestamp")) or 0}
+                if "stage" in fields and fields["stage"] in STAGE_BY_TITLE:
+                    new_stage = STAGE_BY_TITLE[fields["stage"]]
+                    if entry.get("stage") != new_stage:
+                        entry["stageChangedAt"] = iso_to_swift_date(mut.get("timestamp")) or entry.get("stageChangedAt", 0)
+                    entry["stage"] = new_stage
+                if "nextMove" in fields and isinstance(fields["nextMove"], str):
+                    entry["nextMove"] = fields["nextMove"].strip()
+                progress_map[proj_path] = entry
+                dirty.add("progress")
+
+            if "notes" in fields and isinstance(fields["notes"], str):
+                note_val = fields["notes"]
+                if note_val == "":
+                    notes_map.pop(proj_path, None)
+                else:
+                    notes_map[proj_path] = note_val
+                dirty.add("notes")
+
+            if "isFavourite" in fields and isinstance(fields["isFavourite"], bool):
+                if fields["isFavourite"]:
+                    if proj_path not in favorites_list:
+                        favorites_list.append(proj_path)
+                else:
+                    favorites_list = [p for p in favorites_list if p.rstrip("/") != proj_path.rstrip("/")]
+                dirty.add("favorites")
+
+            meta_keys = {"rating", "priority", "clientName", "projectKind", "targetDeadline", "musicalKey"}
+            if any(k in fields for k in meta_keys):
+                meta = metadata_map.get(proj_path)
+                if not isinstance(meta, dict):
+                    meta = {}
+                if "rating" in fields:
+                    if fields["rating"] is None:
+                        meta.pop("rating", None)
+                    else:
+                        meta["rating"] = fields["rating"]
+                if "priority" in fields:
+                    pval = fields["priority"]
+                    if pval is None:
+                        meta.pop("priority", None)
+                    elif isinstance(pval, str) and pval.upper().startswith("P") and pval[1:].isdigit():
+                        meta["priority"] = int(pval[1:])
+                    elif isinstance(pval, int):
+                        meta["priority"] = pval
+                if "clientName" in fields:
+                    if fields["clientName"] is None:
+                        meta.pop("clientName", None)
+                    else:
+                        meta["clientName"] = fields["clientName"]
+                if "projectKind" in fields:
+                    if fields["projectKind"] is None:
+                        meta.pop("projectKind", None)
+                    else:
+                        meta["projectKind"] = fields["projectKind"]
+                if "targetDeadline" in fields:
+                    if fields["targetDeadline"] is None:
+                        meta.pop("targetDeadline", None)
+                    else:
+                        swift_ts = iso_to_swift_date(fields["targetDeadline"])
+                        if swift_ts is not None:
+                            meta["targetDeadline"] = swift_ts
+                if "musicalKey" in fields:
+                    if fields["musicalKey"] is None:
+                        meta.pop("musicalKey", None)
+                    else:
+                        meta["musicalKey"] = fields["musicalKey"]
+                metadata_map[proj_path] = meta
+                dirty.add("metadata")
+
+            applied_ids.append(mut_id)
+
+        elif tool == "add_todo":
+            proj_path = resolve_disk_project_path(mut, raw_projects, root_path)
+            title = str(mut.get("title") or "").strip()
+            if proj_path and title:
+                items = todos_map.get(proj_path)
+                if not isinstance(items, list):
+                    items = []
+                items.append(
+                    {
+                        "id": str(uuid.uuid4()).upper(),
+                        "title": title,
+                        "isCompleted": False,
+                        "createdAt": iso_to_swift_date(mut.get("timestamp")) or (time.time() - APPLE_EPOCH_OFFSET),
+                    }
+                )
+                todos_map[proj_path] = items
+                dirty.add("todos")
+            applied_ids.append(mut_id)
+
+        elif tool == "complete_todo":
+            proj_path = resolve_disk_project_path(mut, raw_projects, root_path)
+            title = str(mut.get("title") or "").strip()
+            completed = bool(mut.get("completed", True))
+            if proj_path and title and isinstance(todos_map.get(proj_path), list):
+                idx = match_title_index(todos_map[proj_path], title)
+                if idx is not None:
+                    todos_map[proj_path][idx]["isCompleted"] = completed
+                    dirty.add("todos")
+            applied_ids.append(mut_id)
+
+        elif tool == "delete_todo":
+            proj_path = resolve_disk_project_path(mut, raw_projects, root_path)
+            title = str(mut.get("title") or "").strip()
+            if proj_path and title and isinstance(todos_map.get(proj_path), list):
+                idx = match_title_index(todos_map[proj_path], title)
+                if idx is not None:
+                    todos_map[proj_path].pop(idx)
+                    dirty.add("todos")
+            applied_ids.append(mut_id)
+
+        elif tool == "add_daily_focus":
+            title = str(mut.get("title") or "").strip()
+            if title:
+                proj_path = resolve_disk_project_path(mut, raw_projects, root_path) or ""
+                daily_focus.append(
+                    {
+                        "id": str(uuid.uuid4()).upper(),
+                        "title": title,
+                        "projectPath": proj_path,
+                        "createdAt": iso_to_swift_date(mut.get("timestamp")) or (time.time() - APPLE_EPOCH_OFFSET),
+                    }
+                )
+                dirty.add("daily_focus")
+            applied_ids.append(mut_id)
+
+        elif tool == "complete_daily_focus":
+            title = str(mut.get("title") or "").strip()
+            completed = bool(mut.get("completed", True))
+            if title:
+                idx = match_title_index(daily_focus, title)
+                if idx is not None:
+                    if completed:
+                        daily_focus[idx]["completedAt"] = (
+                            iso_to_swift_date(mut.get("timestamp")) or (time.time() - APPLE_EPOCH_OFFSET)
+                        )
+                    else:
+                        daily_focus[idx].pop("completedAt", None)
+                    dirty.add("daily_focus")
+            applied_ids.append(mut_id)
+
+        else:
+            applied_ids.append(mut_id)
+
+    if "progress" in dirty:
+        atomic_write_json(progress_path, progress_map)
+    if "notes" in dirty:
+        atomic_write_json(notes_path, notes_map)
+    if "todos" in dirty:
+        atomic_write_json(todos_path, todos_map)
+    if "metadata" in dirty:
+        atomic_write_json(metadata_path, metadata_map)
+    if "favorites" in dirty:
+        atomic_write_json(favorites_path, favorites_list)
+    if "daily_focus" in dirty:
+        atomic_write_json(daily_focus_path, daily_focus)
+
+    return applied_ids
+
+
+def reconcile_pending_mutations(
+    data_dir: Path,
+    sync_url: str,
+    sync_token: str,
+    app_running: bool | None = None,
+) -> list[str]:
+    """Pull pending mutations from Worker, apply locally (via app inbox or directly on disk),
+    and return mutation IDs ready to be acknowledged.
+    """
+    inbox_path = data_dir / "grok-pending-inbox.json"
+    applied_path = data_dir / "grok-applied-ids.json"
+
+    try:
+        remote_pending = fetch_pending_mutations(sync_url, sync_token)
+    except (urllib.error.HTTPError, urllib.error.URLError):
+        return []
+
+    applied_ids = load_json(applied_path, [])
+    if not isinstance(applied_ids, list):
+        applied_ids = []
+    applied_set = {x for x in applied_ids if isinstance(x, str)}
+
+    existing_inbox = load_json(inbox_path, [])
+    if not isinstance(existing_inbox, list):
+        existing_inbox = []
+
+    if not remote_pending and not existing_inbox:
+        return []
+
+    running = is_app_running() if app_running is None else app_running
+
+    if not running:
+        combined: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for item in existing_inbox + remote_pending:
+            mid = item.get("id") if isinstance(item, dict) else None
+            if not isinstance(mid, str) or mid in applied_set or mid in seen_ids:
+                continue
+            seen_ids.add(mid)
+            combined.append(item)
+
+        if combined:
+            newly_applied = apply_mutations_to_disk(data_dir, combined)
+            for mid in newly_applied:
+                if mid not in applied_set:
+                    applied_ids.append(mid)
+                    applied_set.add(mid)
+            if len(applied_ids) > 500:
+                applied_ids = applied_ids[-500:]
+            atomic_write_json(applied_path, applied_ids)
+
+        if inbox_path.exists():
+            inbox_path.unlink(missing_ok=True)
+    else:
+        inbox_ids = {
+            item.get("id") for item in existing_inbox if isinstance(item, dict) and isinstance(item.get("id"), str)
+        }
+        added = False
+        for item in remote_pending:
+            mid = item.get("id") if isinstance(item, dict) else None
+            if not isinstance(mid, str) or mid in applied_set or mid in inbox_ids:
+                continue
+            existing_inbox.append(item)
+            inbox_ids.add(mid)
+            added = True
+
+        if added:
+            atomic_write_json(inbox_path, existing_inbox)
+
+        # Wait briefly for GrokInboxApplier inside the running app to apply them.
+        remote_ids = {
+            item.get("id") for item in remote_pending if isinstance(item, dict) and isinstance(item.get("id"), str)
+        }
+        deadline = time.monotonic() + 4.5
+        while remote_ids - applied_set and time.monotonic() < deadline:
+            time.sleep(0.5)
+            latest_applied = load_json(applied_path, [])
+            if isinstance(latest_applied, list):
+                applied_set = {x for x in latest_applied if isinstance(x, str)}
+
+    return [
+        item["id"]
+        for item in remote_pending
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"] in applied_set
+    ]
 
 
 def init_config(config_path: Path, sync_url: str, sync_token: str) -> None:
@@ -628,13 +1044,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     def run_once(last_digest: str | None = None) -> str | None:
-        snapshot = build_snapshot(args.data_dir)
-        digest = snapshot_digest(snapshot)
-
-        if args.out:
-            args.out.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
-
         if args.dry_run:
+            snapshot = build_snapshot(args.data_dir)
+            digest = snapshot_digest(snapshot)
+            if args.out:
+                args.out.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
             summary = {
                 "projects": len(snapshot["projects"]),
                 "dailyFocus": len(snapshot["dailyFocus"]),
@@ -642,9 +1056,6 @@ def main(argv: list[str] | None = None) -> int:
                 "sampleProject": snapshot["projects"][0]["name"] if snapshot["projects"] else None,
             }
             print(json.dumps(summary, indent=2))
-            return digest
-
-        if last_digest == digest:
             return digest
 
         sync_url, sync_token = load_sync_config(args.config)
@@ -655,9 +1066,20 @@ def main(argv: list[str] | None = None) -> int:
             )
             raise SystemExit(2)
 
+        ack_ids = reconcile_pending_mutations(args.data_dir, sync_url, sync_token)
+        snapshot = build_snapshot(args.data_dir)
+        digest = snapshot_digest(snapshot)
+
+        if args.out:
+            args.out.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+
+        if last_digest == digest and not ack_ids:
+            return digest
+
         try:
-            res = upload_snapshot(sync_url, sync_token, snapshot)
-            print(f"[{snapshot['syncedAt']}] Synced {res.get('projectCount')} projects")
+            res = upload_snapshot(sync_url, sync_token, snapshot, ack_mutation_ids=ack_ids)
+            acked = res.get("ackedCount", 0)
+            print(f"[{snapshot['syncedAt']}] Synced {res.get('projectCount')} projects (acked {acked})")
             return digest
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="replace")

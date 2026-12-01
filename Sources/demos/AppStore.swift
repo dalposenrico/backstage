@@ -1306,10 +1306,16 @@ class AppStore: ObservableObject {
     }
 
     func toggleFavourite(_ project: Project) {
-        if favourites.contains(project.folderURL) {
-            favourites.remove(project.folderURL)
-        } else {
+        setFavourite(!favourites.contains(project.folderURL), for: project)
+    }
+
+    func setFavourite(_ isFavourite: Bool, for project: Project) {
+        if isFavourite {
+            guard !favourites.contains(project.folderURL) else { return }
             favourites.insert(project.folderURL)
+        } else {
+            guard favourites.contains(project.folderURL) else { return }
+            favourites.remove(project.folderURL)
         }
         saveFavourites()
         WidgetCenter.shared.reloadAllTimelines()

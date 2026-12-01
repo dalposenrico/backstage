@@ -158,10 +158,10 @@ final class DailyFocusStore: ObservableObject {
         projects.first { $0.folderURL.path == item.projectPath }
     }
 
-    func add(_ title: String, project: Project) {
+    func add(_ title: String, project: Project?) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let item = DailyFocusItem(title: trimmed, projectPath: project.folderURL.path)
+        let item = DailyFocusItem(title: trimmed, projectPath: project?.folderURL.path ?? "")
         items.append(item)
         activeItemID = item.id
         saveItems()
@@ -171,6 +171,17 @@ final class DailyFocusStore: ObservableObject {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
         items[index].completedAt = items[index].completedAt == nil ? Date() : nil
         if items[index].completedAt != nil, activeItemID == item.id { activeItemID = nil }
+        saveItems()
+    }
+
+    func setCompleted(_ isCompleted: Bool, matchingTitle title: String) {
+        let needle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return }
+        let index = items.firstIndex(where: { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == needle })
+            ?? items.firstIndex(where: { $0.title.lowercased().contains(needle) })
+        guard let index else { return }
+        items[index].completedAt = isCompleted ? (items[index].completedAt ?? Date()) : nil
+        if isCompleted, activeItemID == items[index].id { activeItemID = nil }
         saveItems()
     }
 

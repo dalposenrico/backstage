@@ -174,6 +174,14 @@ struct ContentView: View {
                 openWindow: { openWindow(id: $0) },
                 openSettings: { openSettings() }
             )
+            GrokInboxApplier.shared.configure(
+                appStore: store,
+                progressStore: projectProgress,
+                notesStore: projectNotes,
+                todoStore: projectTodos,
+                metadataStore: projectMetadata,
+                dailyFocusStore: dailyFocus
+            )
             DispatchQueue.main.async {
                 if let window = NSApp.keyWindow, window.firstResponder is NSTextView || window.firstResponder is NSTextField {
                     window.makeFirstResponder(nil)

@@ -167,7 +167,7 @@ test("syncs snapshot and serves MCP initialize, tools/list, and tools/call", asy
     env
   );
   const listJson = await listRes.json();
-  assert.equal(listJson.result.tools.length, 6);
+  assert.equal(listJson.result.tools.length, 12);
 
   // get_current_session
   const currentRes = await worker.fetch(
@@ -229,4 +229,194 @@ test("syncs snapshot and serves MCP initialize, tools/list, and tools/call", asy
   const todosPayload = JSON.parse((await todosRes.json()).result.content[0].text);
   assert.equal(todosPayload.totalOpen, 1);
   assert.equal(todosPayload.todos[0].title, "Print vocal stems");
+});
+
+test("write tools validate inputs, queue pending edits, log writes, and preserve un-acked edits on /sync", async () => {
+  const env = createMockEnv();
+  await worker.fetch(
+    makeRequest("/sync", { token: env.SYNC_TOKEN, body: SAMPLE_SNAPSHOT }),
+    env
+  );
+
+  // /pending requires SYNC_TOKEN
+  const unauthPending = await worker.fetch(
+    makeRequest("/pending", { method: "GET", token: env.MCP_TOKEN }),
+    env
+  );
+  assert.equal(unauthPending.status, 401);
+
+  // Invalid stage rejected cleanly
+  const badStageRes = await worker.fetch(
+    makeRequest("/mcp", {
+      token: env.MCP_TOKEN,
+      body: {
+        jsonrpc: "2.0",
+        id: 10,
+        method: "tools/call",
+        params: {
+          name: "update_project",
+          arguments: { project: "Solar Drift", stage: "Rough Demo" },
+        },
+      },
+    }),
+    env
+  );
+  const badStageJson = await badStageRes.json();
+  assert.equal(badStageJson.result.isError, true);
+  assert.match(badStageJson.result.content[0].text, /Invalid stage/);
+
+  // Valid update_project
+  const updateRes = await worker.fetch(
+    makeRequest("/mcp", {
+      token: env.MCP_TOKEN,
+      body: {
+        jsonrpc: "2.0",
+        id: 11,
+        method: "tools/call",
+        params: {
+          name: "update_project",
+          arguments: {
+            project: "Solar Drift",
+            stage: "Master",
+            nextMove: "Check -14 LUFS",
+            notes: "Updated from Grok",
+            isFavourite: false,
+            rating: "S",
+            priority: "P2",
+            clientName: "Acme Records",
+            projectKind: "Client",
+            targetDeadline: "2026-12-15",
+            musicalKey: "F♯ minor",
+          },
+        },
+      },
+    }),
+    env
+  );
+  const updatePayload = JSON.parse((await updateRes.json()).result.content[0].text);
+  assert.equal(updatePayload.ok, true);
+  assert.equal(updatePayload.project.stage, "Master");
+  assert.equal(updatePayload.project.rating, "S");
+  assert.equal(updatePayload.project.priority, "P2");
+  assert.equal(updatePayload.project.targetDeadline, "2026-12-15T12:00:00Z");
+
+  // add_todo -> complete_todo -> delete_todo
+  const addTodoRes = await worker.fetch(
+    makeRequest("/mcp", {
+      token: env.MCP_TOKEN,
+      body: {
+        jsonrpc: "2.0",
+        id: 12,
+        method: "tools/call",
+        params: { name: "add_todo", arguments: { project: "Solar Drift", title: "Export TV mix" } },
+      },
+    }),
+    env
+  );
+  const addTodoPayload = JSON.parse((await addTodoRes.json()).result.content[0].text);
+  assert.equal(addTodoPayload.todo.title, "Export TV mix");
+  assert.equal(addTodoPayload.todo.isCompleted, false);
+
+  const compTodoRes = await worker.fetch(
+    makeRequest("/mcp", {
+      token: env.MCP_TOKEN,
+      body: {
+        jsonrpc: "2.0",
+        id: 13,
+        method: "tools/call",
+        params: { name: "complete_todo", arguments: { project: "Solar Drift", title: "Export TV mix" } },
+      },
+    }),
+    env
+  );
+  const compTodoPayload = JSON.parse((await compTodoRes.json()).result.content[0].text);
+  assert.equal(compTodoPayload.todo.isCompleted, true);
+
+  const delTodoRes = await worker.fetch(
+    makeRequest("/mcp", {
+      token: env.MCP_TOKEN,
+      body: {
+        jsonrpc: "2.0",
+        id: 14,
+        method: "tools/call",
+        params: { name: "delete_todo", arguments: { project: "Solar Drift", title: "Export TV mix" } },
+      },
+    }),
+    env
+  );
+  const delTodoPayload = JSON.parse((await delTodoRes.json()).result.content[0].text);
+  assert.equal(delTodoPayload.deletedTitle, "Export TV mix");
+
+  // add_daily_focus & complete_daily_focus
+  const addFocusRes = await worker.fetch(
+    makeRequest("/mcp", {
+      token: env.MCP_TOKEN,
+      body: {
+        jsonrpc: "2.0",
+        id: 15,
+        method: "tools/call",
+        params: { name: "add_daily_focus", arguments: { title: "Bounce Solar Drift", project: "Solar Drift" } },
+      },
+    }),
+    env
+  );
+  const addFocusPayload = JSON.parse((await addFocusRes.json()).result.content[0].text);
+  assert.equal(addFocusPayload.item.title, "Bounce Solar Drift");
+
+  const compFocusRes = await worker.fetch(
+    makeRequest("/mcp", {
+      token: env.MCP_TOKEN,
+      body: {
+        jsonrpc: "2.0",
+        id: 16,
+        method: "tools/call",
+        params: { name: "complete_daily_focus", arguments: { title: "Bounce Solar Drift" } },
+      },
+    }),
+    env
+  );
+  const compFocusPayload = JSON.parse((await compFocusRes.json()).result.content[0].text);
+  assert.equal(compFocusPayload.item.isCompleted, true);
+
+  // Verify pending queue + write-log
+  const pendingRes = await worker.fetch(
+    makeRequest("/pending", { method: "GET", token: env.SYNC_TOKEN }),
+    env
+  );
+  const pendingJson = await pendingRes.json();
+  assert.equal(pendingJson.pending.length, 6);
+
+  const writeLog = JSON.parse(await env.BACKSTAGE_KV.get("write-log:v1"));
+  assert.equal(writeLog.length, 6);
+  assert.ok(writeLog[0].timestamp);
+
+  // Simulate Mac acking only the first mutation while remaining 5 stay un-acked:
+  // /sync must re-apply the un-acked ones onto the stale incoming snapshot.
+  const firstId = pendingJson.pending[0].id;
+  const resyncRes = await worker.fetch(
+    makeRequest("/sync", {
+      token: env.SYNC_TOKEN,
+      body: { ...SAMPLE_SNAPSHOT, ackMutationIds: [firstId] },
+    }),
+    env
+  );
+  const resyncJson = await resyncRes.json();
+  assert.equal(resyncJson.ackedCount, 1);
+  assert.equal(resyncJson.remainingPendingCount, 5);
+
+  // Un-acked add_daily_focus + complete_daily_focus must survive the /sync upload
+  const focusRes = await worker.fetch(
+    makeRequest("/mcp", {
+      token: env.MCP_TOKEN,
+      body: {
+        jsonrpc: "2.0",
+        id: 17,
+        method: "tools/call",
+        params: { name: "list_daily_focus", arguments: { include_completed: true } },
+      },
+    }),
+    env
+  );
+  const focusPayload = JSON.parse((await focusRes.json()).result.content[0].text);
+  assert.ok(focusPayload.items.some((i) => i.title === "Bounce Solar Drift" && i.isCompleted));
 });

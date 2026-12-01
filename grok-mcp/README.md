@@ -77,10 +77,8 @@ This checks every 60 seconds and only uploads when your data actually changes.
 2. Enter:
    - **URL:** `https://goodvibrations-mcp.<your-subdomain>.workers.dev/mcp`
    - **Auth / Bearer Token:** `<YOUR_MCP_TOKEN>`
-3. Grok Bot will discover these read-only tools:
-   - `get_studio_summary`
-   - `get_current_session`
-   - `search_projects`
-   - `get_project_details`
-   - `list_open_todos`
-   - `list_daily_focus`
+3. Grok Bot will discover these tools:
+   - **Read:** `get_studio_summary`, `get_current_session`, `search_projects`, `get_project_details`, `list_open_todos`, `list_daily_focus`
+   - **Write:** `update_project`, `add_todo`, `complete_todo`, `delete_todo`, `add_daily_focus`, `complete_daily_focus`
+
+Write calls are logged with timestamps, applied immediately to the Worker snapshot, and queued in `pending:v1` so the Mac sync script applies them (either live via `GrokInboxApplier` while `goodvibrations HQ` is open, or directly on disk when closed) and acknowledges their IDs on the next `/sync` without losing concurrent edits.

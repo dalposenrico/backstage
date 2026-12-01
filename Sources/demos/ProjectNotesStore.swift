@@ -35,7 +35,7 @@ final class ProjectNotesStore: ObservableObject {
         setNote(existing.isEmpty ? block : existing + "\n\n" + block, for: project)
     }
 
-    private func setNote(_ note: String, for project: Project) {
+    func setNote(_ note: String, for project: Project) {
         let path = project.folderURL.path
         let existing = notes[path] ?? ""
         guard existing != note else { return }

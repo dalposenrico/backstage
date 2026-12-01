@@ -1,4 +1,8 @@
 const SNAPSHOT_KV_KEY = "snapshot:v1";
+const PENDING_KV_KEY = "pending:v1";
+const WRITE_LOG_KV_KEY = "write-log:v1";
+const MAX_WRITE_LOG_ENTRIES = 200;
+
 const SUPPORTED_PROTOCOL_VERSIONS = [
   "2026-07-28",
   "2025-11-25",
@@ -15,6 +19,10 @@ const STAGE_ORDER = [
   "Done",
 ];
 
+const VALID_RATINGS = new Set(["S", "A", "B", "C", "D", "F"]);
+const VALID_PRIORITIES = new Set(["P1", "P2", "P3", "P4", "P5"]);
+const VALID_PROJECT_KINDS = new Set(["Personal", "Client"]);
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -27,13 +35,21 @@ export default {
     }
 
     if (url.pathname === "/health" && request.method === "GET") {
-      const snapshot = await loadSnapshot(env);
+      const [snapshot, pending] = await Promise.all([
+        loadSnapshot(env),
+        loadPending(env),
+      ]);
       return jsonResponse({
         ok: true,
         hasSnapshot: snapshot !== null,
         syncedAt: snapshot?.syncedAt ?? null,
         projectCount: snapshot?.projects?.length ?? 0,
+        pendingMutations: pending.length,
       });
+    }
+
+    if (url.pathname === "/pending") {
+      return handlePending(request, env);
     }
 
     if (url.pathname === "/sync") {
@@ -47,6 +63,25 @@ export default {
     return new Response("Not Found", { status: 404 });
   },
 };
+
+async function handlePending(request, env) {
+  if (request.method !== "GET") {
+    return new Response("Method Not Allowed", {
+      status: 405,
+      headers: { Allow: "GET" },
+    });
+  }
+
+  if (!isAuthorized(request, env.SYNC_TOKEN)) {
+    return jsonResponse({ error: "Unauthorized" }, 401);
+  }
+
+  const pending = await loadPending(env);
+  return jsonResponse({
+    ok: true,
+    pending,
+  });
+}
 
 async function handleSync(request, env) {
   if (request.method !== "POST") {
@@ -74,7 +109,16 @@ async function handleSync(request, env) {
     );
   }
 
-  const normalized = {
+  const ackIds = new Set(
+    Array.isArray(payload.ackMutationIds)
+      ? payload.ackMutationIds.filter((id) => typeof id === "string")
+      : []
+  );
+
+  const existingPending = await loadPending(env);
+  const remainingPending = existingPending.filter((m) => !ackIds.has(m.id));
+
+  let normalized = {
     version: payload.version ?? 1,
     syncedAt: payload.syncedAt ?? new Date().toISOString(),
     libraryUpdatedAt: payload.libraryUpdatedAt ?? null,
@@ -86,13 +130,30 @@ async function handleSync(request, env) {
     dailyFocus: Array.isArray(payload.dailyFocus) ? payload.dailyFocus : [],
   };
 
-  await env.BACKSTAGE_KV.put(SNAPSHOT_KV_KEY, JSON.stringify(normalized));
+  // Re-apply any un-acked mutations (e.g. written while the Mac was mid-sync)
+  // so remote edits are never overwritten by a snapshot upload.
+  for (const mutation of remainingPending) {
+    try {
+      applyMutationToSnapshot(normalized, mutation);
+    } catch {
+      // Keep snapshot valid even if a target project was deleted locally.
+    }
+  }
+
+  await Promise.all([
+    env.BACKSTAGE_KV.put(SNAPSHOT_KV_KEY, JSON.stringify(normalized)),
+    remainingPending.length !== existingPending.length
+      ? env.BACKSTAGE_KV.put(PENDING_KV_KEY, JSON.stringify(remainingPending))
+      : Promise.resolve(),
+  ]);
 
   return jsonResponse({
     ok: true,
     syncedAt: normalized.syncedAt,
     projectCount: normalized.projects.length,
     dailyFocusCount: normalized.dailyFocus.length,
+    ackedCount: existingPending.length - remainingPending.length,
+    remainingPendingCount: remainingPending.length,
   });
 }
 
@@ -173,7 +234,7 @@ async function dispatchRpcMessage(msg, env) {
         },
         serverInfo: {
           name: "goodvibrations-hq",
-          version: "1.0.0",
+          version: "1.1.0",
         },
       });
     }
@@ -321,6 +382,128 @@ const TOOL_DEFINITIONS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "update_project",
+    description:
+      "Update metadata, stage, notes, or favourite status on a project. Queued so the Mac app applies it on next sync without being overwritten. Returns the updated project.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: {
+          type: "string",
+          description: "Exact or partial project name or relativePath.",
+        },
+        stage: {
+          type: "string",
+          enum: STAGE_ORDER,
+          description: "Project workflow stage.",
+        },
+        nextMove: { type: "string", description: "Short concrete next action." },
+        notes: { type: "string", description: "Full notes text for the project." },
+        isFavourite: { type: "boolean", description: "Mark or unmark project as favourite." },
+        rating: {
+          type: ["string", "null"],
+          description: "Rating letter ('S', 'A', 'B', 'C', 'D', 'F') or null to clear.",
+        },
+        priority: {
+          type: ["string", "integer", "null"],
+          description: "Priority ('P1'..'P5' or 1..5) or null to clear.",
+        },
+        clientName: {
+          type: ["string", "null"],
+          description: "Client name, or null/empty string to clear.",
+        },
+        projectKind: {
+          type: ["string", "null"],
+          description: "'Personal' or 'Client', or null to clear.",
+        },
+        targetDeadline: {
+          type: ["string", "null"],
+          description: "ISO date ('YYYY-MM-DD' or ISO timestamp), or null to clear.",
+        },
+        musicalKey: {
+          type: ["string", "null"],
+          description: "Musical key label (e.g. 'F♯ minor'), or null to clear.",
+        },
+      },
+      required: ["project"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "add_todo",
+    description:
+      "Add a new todo item to a project. Queued for the Mac app and returns the updated project.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "Exact or partial project name or relativePath." },
+        title: { type: "string", description: "Todo title." },
+      },
+      required: ["project", "title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "complete_todo",
+    description:
+      "Mark a project todo as completed (or incomplete when completed=false). Returns the updated project.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "Exact or partial project name or relativePath." },
+        title: { type: "string", description: "Exact or partial todo title to match." },
+        completed: { type: "boolean", description: "Completion state (default true)." },
+      },
+      required: ["project", "title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "delete_todo",
+    description:
+      "Delete a todo item from a project by title. Returns the updated project.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "Exact or partial project name or relativePath." },
+        title: { type: "string", description: "Exact or partial todo title to delete." },
+      },
+      required: ["project", "title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "add_daily_focus",
+    description:
+      "Add a daily focus task (optionally linked to a project). Returns the created item and updated dailyFocus list.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Daily focus task title." },
+        project: {
+          type: "string",
+          description: "Optional project name or relativePath to link the focus task to.",
+        },
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "complete_daily_focus",
+    description:
+      "Mark a daily focus task as completed (or incomplete when completed=false). Returns the updated item and dailyFocus list.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Exact or partial daily focus title." },
+        completed: { type: "boolean", description: "Completion state (default true)." },
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function executeTool(name, args, env) {
@@ -455,18 +638,8 @@ async function executeTool(name, args, env) {
     }
 
     case "get_project_details": {
-      const query = (args.project || "").trim().toLowerCase();
-      if (!query) throw new Error("Missing 'project' parameter.");
-
-      const exact =
-        projects.find((p) => p.name.toLowerCase() === query) ||
-        projects.find((p) => (p.relativePath || "").toLowerCase() === query);
-      const partial =
-        exact ||
-        projects.find((p) => p.name.toLowerCase().includes(query)) ||
-        projects.find((p) => (p.relativePath || "").toLowerCase().includes(query));
-
-      if (!partial) {
+      const match = findProject(projects, args.project);
+      if (!match) {
         return {
           syncedAt: snapshot.syncedAt,
           found: false,
@@ -477,7 +650,7 @@ async function executeTool(name, args, env) {
       return {
         syncedAt: snapshot.syncedAt,
         found: true,
-        project: partial,
+        project: match,
       };
     }
 
@@ -523,9 +696,506 @@ async function executeTool(name, args, env) {
       };
     }
 
+    case "update_project": {
+      const target = requireProject(projects, args.project);
+      const fields = validateProjectUpdateFields(args);
+      const timestamp = new Date().toISOString();
+      const mutation = {
+        id: crypto.randomUUID(),
+        timestamp,
+        tool: "update_project",
+        projectName: target.name,
+        relativePath: target.relativePath,
+        fields,
+      };
+
+      const updatedProject = applyMutationToSnapshot(snapshot, mutation);
+      await persistWrite(env, snapshot, mutation);
+
+      return {
+        ok: true,
+        mutationId: mutation.id,
+        timestamp,
+        project: updatedProject,
+      };
+    }
+
+    case "add_todo": {
+      const target = requireProject(projects, args.project);
+      const title = requireNonEmptyString(args.title, "title");
+      const timestamp = new Date().toISOString();
+      const mutation = {
+        id: crypto.randomUUID(),
+        timestamp,
+        tool: "add_todo",
+        projectName: target.name,
+        relativePath: target.relativePath,
+        title,
+      };
+
+      const updatedProject = applyMutationToSnapshot(snapshot, mutation);
+      await persistWrite(env, snapshot, mutation);
+
+      return {
+        ok: true,
+        mutationId: mutation.id,
+        timestamp,
+        todo: updatedProject.todos[updatedProject.todos.length - 1],
+        project: updatedProject,
+      };
+    }
+
+    case "complete_todo": {
+      const target = requireProject(projects, args.project);
+      const title = requireNonEmptyString(args.title, "title");
+      const completed = args.completed === undefined ? true : Boolean(args.completed);
+      if (args.completed !== undefined && typeof args.completed !== "boolean") {
+        throw new Error("'completed' must be a boolean.");
+      }
+
+      // Pre-validate match exists cleanly before queueing mutation.
+      const matchedTodo = findByTitle(target.todos || [], title, "todo");
+
+      const timestamp = new Date().toISOString();
+      const mutation = {
+        id: crypto.randomUUID(),
+        timestamp,
+        tool: "complete_todo",
+        projectName: target.name,
+        relativePath: target.relativePath,
+        title: matchedTodo.title,
+        completed,
+      };
+
+      const updatedProject = applyMutationToSnapshot(snapshot, mutation);
+      await persistWrite(env, snapshot, mutation);
+
+      const updatedTodo = (updatedProject.todos || []).find(
+        (t) => t.title.toLowerCase() === matchedTodo.title.toLowerCase()
+      );
+
+      return {
+        ok: true,
+        mutationId: mutation.id,
+        timestamp,
+        todo: updatedTodo,
+        project: updatedProject,
+      };
+    }
+
+    case "delete_todo": {
+      const target = requireProject(projects, args.project);
+      const title = requireNonEmptyString(args.title, "title");
+      const matchedTodo = findByTitle(target.todos || [], title, "todo");
+
+      const timestamp = new Date().toISOString();
+      const mutation = {
+        id: crypto.randomUUID(),
+        timestamp,
+        tool: "delete_todo",
+        projectName: target.name,
+        relativePath: target.relativePath,
+        title: matchedTodo.title,
+      };
+
+      const updatedProject = applyMutationToSnapshot(snapshot, mutation);
+      await persistWrite(env, snapshot, mutation);
+
+      return {
+        ok: true,
+        mutationId: mutation.id,
+        timestamp,
+        deletedTitle: matchedTodo.title,
+        project: updatedProject,
+      };
+    }
+
+    case "add_daily_focus": {
+      const title = requireNonEmptyString(args.title, "title");
+      let linkedProject = null;
+      if (args.project !== undefined && args.project !== null && String(args.project).trim() !== "") {
+        linkedProject = requireProject(projects, args.project);
+      }
+
+      const timestamp = new Date().toISOString();
+      const mutation = {
+        id: crypto.randomUUID(),
+        timestamp,
+        tool: "add_daily_focus",
+        title,
+        projectName: linkedProject ? linkedProject.name : null,
+        relativePath: linkedProject ? linkedProject.relativePath : null,
+      };
+
+      const createdItem = applyMutationToSnapshot(snapshot, mutation);
+      await persistWrite(env, snapshot, mutation);
+
+      return {
+        ok: true,
+        mutationId: mutation.id,
+        timestamp,
+        item: createdItem,
+        dailyFocus: snapshot.dailyFocus,
+      };
+    }
+
+    case "complete_daily_focus": {
+      const title = requireNonEmptyString(args.title, "title");
+      const completed = args.completed === undefined ? true : Boolean(args.completed);
+      if (args.completed !== undefined && typeof args.completed !== "boolean") {
+        throw new Error("'completed' must be a boolean.");
+      }
+
+      const matched = findByTitle(dailyFocus, title, "daily focus item");
+      const timestamp = new Date().toISOString();
+      const mutation = {
+        id: crypto.randomUUID(),
+        timestamp,
+        tool: "complete_daily_focus",
+        title: matched.title,
+        completed,
+      };
+
+      const updatedItem = applyMutationToSnapshot(snapshot, mutation);
+      await persistWrite(env, snapshot, mutation);
+
+      return {
+        ok: true,
+        mutationId: mutation.id,
+        timestamp,
+        item: updatedItem,
+        dailyFocus: snapshot.dailyFocus,
+      };
+    }
+
     default:
       throw new ToolNotFoundError(`Tool not found: ${name}`);
   }
+}
+
+function validateProjectUpdateFields(args) {
+  const fields = {};
+
+  if (args.stage !== undefined) {
+    if (typeof args.stage !== "string" || !STAGE_ORDER.includes(args.stage)) {
+      throw new Error(
+        `Invalid stage '${args.stage}'. Must be one of: ${STAGE_ORDER.join(", ")}.`
+      );
+    }
+    fields.stage = args.stage;
+  }
+
+  if (args.nextMove !== undefined) {
+    if (typeof args.nextMove !== "string") {
+      throw new Error("'nextMove' must be a string.");
+    }
+    fields.nextMove = args.nextMove.trim();
+  }
+
+  if (args.notes !== undefined) {
+    if (typeof args.notes !== "string") {
+      throw new Error("'notes' must be a string.");
+    }
+    fields.notes = args.notes;
+  }
+
+  if (args.isFavourite !== undefined) {
+    if (typeof args.isFavourite !== "boolean") {
+      throw new Error("'isFavourite' must be a boolean.");
+    }
+    fields.isFavourite = args.isFavourite;
+  }
+
+  if (args.rating !== undefined) {
+    if (args.rating === null || args.rating === "") {
+      fields.rating = null;
+    } else if (typeof args.rating === "string" && VALID_RATINGS.has(args.rating.toUpperCase())) {
+      fields.rating = args.rating.toUpperCase();
+    } else {
+      throw new Error("Invalid rating. Must be one of: S, A, B, C, D, F, or null.");
+    }
+  }
+
+  if (args.priority !== undefined) {
+    if (args.priority === null || args.priority === "") {
+      fields.priority = null;
+    } else if (typeof args.priority === "number" && Number.isInteger(args.priority) && args.priority >= 1 && args.priority <= 5) {
+      fields.priority = `P${args.priority}`;
+    } else if (typeof args.priority === "string" && VALID_PRIORITIES.has(args.priority.toUpperCase())) {
+      fields.priority = args.priority.toUpperCase();
+    } else {
+      throw new Error("Invalid priority. Must be P1..P5, 1..5, or null.");
+    }
+  }
+
+  if (args.clientName !== undefined) {
+    if (args.clientName === null) {
+      fields.clientName = null;
+    } else if (typeof args.clientName === "string") {
+      const trimmed = args.clientName.trim();
+      fields.clientName = trimmed || null;
+    } else {
+      throw new Error("'clientName' must be a string or null.");
+    }
+  }
+
+  if (args.projectKind !== undefined) {
+    if (args.projectKind === null || args.projectKind === "") {
+      fields.projectKind = null;
+    } else if (typeof args.projectKind === "string") {
+      const normalized =
+        args.projectKind.trim().toLowerCase() === "personal"
+          ? "Personal"
+          : args.projectKind.trim().toLowerCase() === "client"
+          ? "Client"
+          : null;
+      if (!normalized || !VALID_PROJECT_KINDS.has(normalized)) {
+        throw new Error("Invalid projectKind. Must be 'Personal', 'Client', or null.");
+      }
+      fields.projectKind = normalized;
+    } else {
+      throw new Error("'projectKind' must be a string or null.");
+    }
+  }
+
+  if (args.targetDeadline !== undefined) {
+    if (args.targetDeadline === null || args.targetDeadline === "") {
+      fields.targetDeadline = null;
+    } else if (typeof args.targetDeadline === "string") {
+      const trimmed = args.targetDeadline.trim();
+      let iso = trimmed;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        iso = `${trimmed}T12:00:00Z`;
+      }
+      const parsed = Date.parse(iso);
+      if (Number.isNaN(parsed)) {
+        throw new Error(`Invalid targetDeadline '${args.targetDeadline}'. Use YYYY-MM-DD or ISO-8601.`);
+      }
+      fields.targetDeadline = new Date(parsed).toISOString().replace(/\.\d{3}Z$/, "Z");
+    } else {
+      throw new Error("'targetDeadline' must be an ISO date string or null.");
+    }
+  }
+
+  if (args.musicalKey !== undefined) {
+    if (args.musicalKey === null) {
+      fields.musicalKey = null;
+    } else if (typeof args.musicalKey === "string") {
+      const trimmed = args.musicalKey.trim();
+      fields.musicalKey = trimmed || null;
+    } else {
+      throw new Error("'musicalKey' must be a string or null.");
+    }
+  }
+
+  if (Object.keys(fields).length === 0) {
+    throw new Error("Provide at least one field to update.");
+  }
+
+  return fields;
+}
+
+function applyMutationToSnapshot(snapshot, mutation) {
+  const projects = snapshot.projects || [];
+  if (!Array.isArray(snapshot.dailyFocus)) {
+    snapshot.dailyFocus = [];
+  }
+
+  switch (mutation.tool) {
+    case "update_project": {
+      const project = findProjectForMutation(projects, mutation);
+      const fields = mutation.fields || {};
+      if ("stage" in fields) {
+        if (project.stage !== fields.stage) {
+          project.stageChangedAt = mutation.timestamp;
+        }
+        project.stage = fields.stage;
+      }
+      if ("nextMove" in fields) project.nextMove = fields.nextMove;
+      if ("notes" in fields) project.notes = fields.notes;
+      if ("isFavourite" in fields) project.isFavourite = fields.isFavourite;
+      if ("rating" in fields) project.rating = fields.rating;
+      if ("priority" in fields) project.priority = fields.priority;
+      if ("clientName" in fields) project.clientName = fields.clientName;
+      if ("projectKind" in fields) project.projectKind = fields.projectKind;
+      if ("targetDeadline" in fields) project.targetDeadline = fields.targetDeadline;
+      if ("musicalKey" in fields) project.musicalKey = fields.musicalKey;
+      return project;
+    }
+
+    case "add_todo": {
+      const project = findProjectForMutation(projects, mutation);
+      if (!Array.isArray(project.todos)) project.todos = [];
+      project.todos.push({
+        title: mutation.title,
+        isCompleted: false,
+        createdAt: mutation.timestamp,
+      });
+      return project;
+    }
+
+    case "complete_todo": {
+      const project = findProjectForMutation(projects, mutation);
+      if (!Array.isArray(project.todos)) project.todos = [];
+      const todo = findByTitle(project.todos, mutation.title, "todo");
+      todo.isCompleted = Boolean(mutation.completed);
+      return project;
+    }
+
+    case "delete_todo": {
+      const project = findProjectForMutation(projects, mutation);
+      if (!Array.isArray(project.todos)) project.todos = [];
+      const idx = project.todos.findIndex(
+        (t) => t.title.toLowerCase() === mutation.title.toLowerCase()
+      );
+      if (idx === -1) {
+        throw new Error(`Todo '${mutation.title}' not found on '${project.name}'.`);
+      }
+      project.todos.splice(idx, 1);
+      return project;
+    }
+
+    case "add_daily_focus": {
+      const item = {
+        title: mutation.title,
+        projectName: mutation.projectName ?? null,
+        relativePath: mutation.relativePath ?? null,
+        isCompleted: false,
+        createdAt: mutation.timestamp,
+        completedAt: null,
+      };
+      snapshot.dailyFocus.push(item);
+      return item;
+    }
+
+    case "complete_daily_focus": {
+      const item = findByTitle(snapshot.dailyFocus, mutation.title, "daily focus item");
+      item.isCompleted = Boolean(mutation.completed);
+      item.completedAt = item.isCompleted ? mutation.timestamp : null;
+      return item;
+    }
+
+    default:
+      throw new Error(`Unsupported mutation tool: ${mutation.tool}`);
+  }
+}
+
+async function persistWrite(env, snapshot, mutation) {
+  const [pending, writeLog] = await Promise.all([
+    loadPending(env),
+    loadWriteLog(env),
+  ]);
+
+  pending.push(mutation);
+
+  const logEntry = {
+    id: mutation.id,
+    timestamp: mutation.timestamp,
+    tool: mutation.tool,
+    projectName: mutation.projectName ?? null,
+    relativePath: mutation.relativePath ?? null,
+    summary: summarizeMutation(mutation),
+  };
+  writeLog.push(logEntry);
+  if (writeLog.length > MAX_WRITE_LOG_ENTRIES) {
+    writeLog.splice(0, writeLog.length - MAX_WRITE_LOG_ENTRIES);
+  }
+
+  console.log(JSON.stringify({ event: "mcp_write", ...logEntry }));
+
+  await Promise.all([
+    env.BACKSTAGE_KV.put(SNAPSHOT_KV_KEY, JSON.stringify(snapshot)),
+    env.BACKSTAGE_KV.put(PENDING_KV_KEY, JSON.stringify(pending)),
+    env.BACKSTAGE_KV.put(WRITE_LOG_KV_KEY, JSON.stringify(writeLog)),
+  ]);
+}
+
+function summarizeMutation(mutation) {
+  switch (mutation.tool) {
+    case "update_project":
+      return `Updated ${Object.keys(mutation.fields || {}).join(", ")}`;
+    case "add_todo":
+      return `Added todo: ${mutation.title}`;
+    case "complete_todo":
+      return `${mutation.completed ? "Completed" : "Reopened"} todo: ${mutation.title}`;
+    case "delete_todo":
+      return `Deleted todo: ${mutation.title}`;
+    case "add_daily_focus":
+      return `Added daily focus: ${mutation.title}`;
+    case "complete_daily_focus":
+      return `${mutation.completed ? "Completed" : "Reopened"} daily focus: ${mutation.title}`;
+    default:
+      return mutation.tool;
+  }
+}
+
+function findProject(projects, rawQuery) {
+  const query = (rawQuery || "").trim().toLowerCase();
+  if (!query) return null;
+
+  return (
+    projects.find((p) => (p.relativePath || "").toLowerCase() === query) ||
+    projects.find((p) => p.name.toLowerCase() === query) ||
+    projects.find((p) => p.name.toLowerCase().includes(query)) ||
+    projects.find((p) => (p.relativePath || "").toLowerCase().includes(query)) ||
+    null
+  );
+}
+
+function requireProject(projects, rawQuery) {
+  const query = requireNonEmptyString(rawQuery, "project");
+  const exact =
+    projects.find((p) => (p.relativePath || "").toLowerCase() === query.toLowerCase()) ||
+    projects.find((p) => p.name.toLowerCase() === query.toLowerCase());
+  if (exact) return exact;
+
+  const partials = projects.filter(
+    (p) =>
+      p.name.toLowerCase().includes(query.toLowerCase()) ||
+      (p.relativePath || "").toLowerCase().includes(query.toLowerCase())
+  );
+  if (partials.length === 1) return partials[0];
+  if (partials.length > 1) {
+    const names = partials.slice(0, 5).map((p) => p.name).join(", ");
+    throw new Error(`Ambiguous project '${query}'. Matches: ${names}`);
+  }
+  throw new Error(`Project '${query}' not found.`);
+}
+
+function findProjectForMutation(projects, mutation) {
+  if (mutation.relativePath) {
+    const byRel = projects.find((p) => p.relativePath === mutation.relativePath);
+    if (byRel) return byRel;
+  }
+  if (mutation.projectName) {
+    const byName = projects.find(
+      (p) => p.name.toLowerCase() === mutation.projectName.toLowerCase()
+    );
+    if (byName) return byName;
+  }
+  throw new Error(`Project '${mutation.projectName || mutation.relativePath}' not found.`);
+}
+
+function findByTitle(items, rawTitle, label) {
+  const needle = rawTitle.trim().toLowerCase();
+  const exact = items.find((item) => item.title.trim().toLowerCase() === needle);
+  if (exact) return exact;
+
+  const partials = items.filter((item) => item.title.toLowerCase().includes(needle));
+  if (partials.length === 1) return partials[0];
+  if (partials.length > 1) {
+    throw new Error(
+      `Multiple ${label}s match '${rawTitle}': ${partials.map((i) => i.title).join(", ")}`
+    );
+  }
+  throw new Error(`No ${label} matched '${rawTitle}'.`);
+}
+
+function requireNonEmptyString(value, fieldName) {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new Error(`'${fieldName}' must be a non-empty string.`);
+  }
+  return value.trim();
 }
 
 function compactProjectSummary(p) {
@@ -572,6 +1242,28 @@ async function loadSnapshot(env) {
     return JSON.parse(raw);
   } catch {
     return null;
+  }
+}
+
+async function loadPending(env) {
+  const raw = await env.BACKSTAGE_KV.get(PENDING_KV_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function loadWriteLog(env) {
+  const raw = await env.BACKSTAGE_KV.get(WRITE_LOG_KV_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
 }
 

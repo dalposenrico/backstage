@@ -51,9 +51,34 @@ final class ProjectTodoStore: ObservableObject {
         save()
     }
 
+    func setCompleted(_ isCompleted: Bool, matchingTitle title: String, for project: Project) {
+        let key = project.folderURL.path
+        guard let list = values[key],
+              let index = Self.matchingIndex(in: list, title: title) else { return }
+        values[key]?[index].isCompleted = isCompleted
+        save()
+    }
+
     func remove(_ todo: ProjectTodo, from project: Project) {
         values[project.folderURL.path]?.removeAll { $0.id == todo.id }
         save()
+    }
+
+    func remove(matchingTitle title: String, from project: Project) {
+        let key = project.folderURL.path
+        guard let list = values[key],
+              let index = Self.matchingIndex(in: list, title: title) else { return }
+        values[key]?.remove(at: index)
+        save()
+    }
+
+    private static func matchingIndex(in items: [ProjectTodo], title: String) -> Int? {
+        let needle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return nil }
+        if let exact = items.firstIndex(where: { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == needle }) {
+            return exact
+        }
+        return items.firstIndex(where: { $0.title.lowercased().contains(needle) })
     }
 
     func migratePath(from oldPath: String, to newPath: String) {

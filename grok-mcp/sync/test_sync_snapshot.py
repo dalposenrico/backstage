@@ -179,6 +179,109 @@ class SyncSnapshotTests(unittest.TestCase):
             self.assertEqual(snap["dailyFocus"][0]["projectName"], "Solar Drift")
             self.assertFalse(snap["dailyFocus"][0]["isCompleted"])
 
+    def test_apply_mutations_to_disk_updates_all_stores_and_survives_rebuild(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            root = "/Users/enrico/Music/Ableton"
+            project_dir = f"{root}/2026/Solar Drift"
+
+            library = {
+                "version": 1,
+                "rootPath": root,
+                "updatedAt": 0,
+                "folderTree": [
+                    {
+                        "url": f"file://{project_dir}",
+                        "name": "Solar Drift",
+                        "children": [],
+                        "project": {
+                            "name": "Solar Drift",
+                            "folderURL": f"file://{project_dir}",
+                            "tracks": [],
+                            "versions": [],
+                        },
+                    }
+                ],
+            }
+            (data_dir / "library-snapshot.json").write_text(json.dumps(library))
+
+            mutations = [
+                {
+                    "id": "m1",
+                    "timestamp": "2026-12-01T18:20:00Z",
+                    "tool": "update_project",
+                    "projectName": "Solar Drift",
+                    "relativePath": "2026/Solar Drift",
+                    "fields": {
+                        "stage": "Master",
+                        "nextMove": "Check loudness",
+                        "notes": "Mastered at -14 LUFS",
+                        "isFavourite": True,
+                        "rating": "S",
+                        "priority": "P1",
+                        "clientName": "Acme",
+                        "projectKind": "Client",
+                        "targetDeadline": "2026-12-20T12:00:00Z",
+                        "musicalKey": "A minor",
+                    },
+                },
+                {
+                    "id": "m2",
+                    "timestamp": "2026-12-01T18:21:00Z",
+                    "tool": "add_todo",
+                    "projectName": "Solar Drift",
+                    "relativePath": "2026/Solar Drift",
+                    "title": "Send WAV to client",
+                },
+                {
+                    "id": "m3",
+                    "timestamp": "2026-12-01T18:22:00Z",
+                    "tool": "complete_todo",
+                    "projectName": "Solar Drift",
+                    "relativePath": "2026/Solar Drift",
+                    "title": "Send WAV to client",
+                    "completed": True,
+                },
+                {
+                    "id": "m4",
+                    "timestamp": "2026-12-01T18:23:00Z",
+                    "tool": "add_daily_focus",
+                    "title": "Approve Solar Drift master",
+                    "projectName": "Solar Drift",
+                    "relativePath": "2026/Solar Drift",
+                },
+                {
+                    "id": "m5",
+                    "timestamp": "2026-12-01T18:24:00Z",
+                    "tool": "complete_daily_focus",
+                    "title": "Approve Solar Drift master",
+                    "completed": True,
+                },
+            ]
+
+            applied = ss.apply_mutations_to_disk(data_dir, mutations)
+            self.assertEqual(applied, ["m1", "m2", "m3", "m4", "m5"])
+
+            rebuilt = ss.build_snapshot(data_dir, detect_session=False)
+            proj = rebuilt["projects"][0]
+            self.assertEqual(proj["stage"], "Master")
+            self.assertEqual(proj["nextMove"], "Check loudness")
+            self.assertEqual(proj["notes"], "Mastered at -14 LUFS")
+            self.assertTrue(proj["isFavourite"])
+            self.assertEqual(proj["rating"], "S")
+            self.assertEqual(proj["priority"], "P1")
+            self.assertEqual(proj["clientName"], "Acme")
+            self.assertEqual(proj["projectKind"], "Client")
+            self.assertEqual(proj["targetDeadline"], "2026-12-20T12:00:00Z")
+            self.assertEqual(proj["musicalKey"], "A minor")
+            self.assertEqual(len(proj["todos"]), 1)
+            self.assertTrue(proj["todos"][0]["isCompleted"])
+
+            focus = rebuilt["dailyFocus"]
+            self.assertEqual(len(focus), 1)
+            self.assertEqual(focus[0]["projectName"], "Solar Drift")
+            self.assertTrue(focus[0]["isCompleted"])
+
 
 if __name__ == "__main__":
     unittest.main()

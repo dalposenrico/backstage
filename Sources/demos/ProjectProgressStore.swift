@@ -150,6 +150,10 @@ final class ProjectProgressStore: ObservableObject {
         )
     }
 
+    func setNextMove(_ text: String, for project: Project) {
+        update(project) { $0.nextMove = text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
     func setSparkRating(_ rating: Int, for project: Project) {
         update(project) { $0.sparkRating = max(0, min(5, rating)) }
     }
