@@ -4,4 +4,4 @@ compatibility_date = "2026-01-01"
 
 [[kv_namespaces]]
 binding = "BACKSTAGE_KV"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+id = "384ab0fee04f49f1962114e8be836eea"
