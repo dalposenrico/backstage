@@ -79,6 +79,7 @@ This checks every 60 seconds and only uploads when your data actually changes.
    - **Auth / Bearer Token:** `<YOUR_MCP_TOKEN>`
 3. Grok Bot will discover these read-only tools:
    - `get_studio_summary`
+   - `get_current_session`
    - `search_projects`
    - `get_project_details`
    - `list_open_todos`

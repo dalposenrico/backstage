@@ -10,6 +10,8 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -27,6 +29,21 @@ DEFAULT_CONFIG_PATH = (
     Path.home() / ".config" / "goodvibrations-grok-sync" / "config.json"
 )
 
+DEFAULT_ABLETON_PREFS_DIR = (
+    Path.home() / "Library" / "Preferences" / "Ableton"
+)
+
+ABLETON_LOG_MARKERS = (
+    ': info: Loading document "',
+    ': info: Saving document "',
+    ': info: Document "',
+    'Loading document "',
+    'Saving document "',
+    'Loaded document: "',
+    'LoadDocument: "',
+    'Document: "',
+)
+
 STAGE_TITLES = {
     1: "Idea / Loop",
     2: "Structure",
@@ -35,6 +52,248 @@ STAGE_TITLES = {
     5: "Done",
     6: "Master",
 }
+
+
+def parse_ableton_log_timestamp(raw: str) -> dt.datetime | None:
+    text = raw.strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            # Ableton Log.txt timestamps without zone are local time.
+            local_tz = dt.datetime.now().astimezone().tzinfo
+            return dt.datetime.strptime(text, fmt).replace(tzinfo=local_tz).astimezone(dt.timezone.utc)
+        except ValueError:
+            continue
+    try:
+        iso = text[:-1] + "+00:00" if text.endswith("Z") else text
+        parsed = dt.datetime.fromisoformat(iso)
+        if parsed.tzinfo is None:
+            local_tz = dt.datetime.now().astimezone().tzinfo
+            parsed = parsed.replace(tzinfo=local_tz)
+        return parsed.astimezone(dt.timezone.utc)
+    except ValueError:
+        return None
+
+
+def extract_loaded_als_paths(log_text: str, since_utc: dt.datetime | None = None) -> list[str]:
+    docs: list[str] = []
+    for raw_line in reversed(log_text.splitlines()):
+        if '.als"' not in raw_line and '.ALS"' not in raw_line:
+            continue
+        matched_idx = -1
+        matched_marker = ""
+        for marker in ABLETON_LOG_MARKERS:
+            idx = raw_line.find(marker)
+            if idx != -1:
+                matched_idx = idx
+                matched_marker = marker
+                break
+        if matched_idx == -1:
+            continue
+
+        if since_utc is not None:
+            prefix = raw_line[:matched_idx].strip()
+            date_part = prefix.split(": ", 1)[0].strip()
+            ts = parse_ableton_log_timestamp(date_part) or parse_ableton_log_timestamp(prefix)
+            if ts is not None and ts < since_utc:
+                continue
+
+        path_start = matched_idx + len(matched_marker)
+        closing_quote = raw_line.find('"', path_start)
+        if closing_quote == -1:
+            continue
+        doc_path = raw_line[path_start:closing_quote]
+        lowered = doc_path.lower()
+        if not lowered.endswith(".als"):
+            continue
+        if "/user library/defaults/creating tracks/" in lowered:
+            continue
+        docs.append(doc_path)
+    return docs
+
+
+def detect_running_ableton() -> tuple[str | None, dt.datetime | None]:
+    """Return (ableton_app_name, launch_time_utc) if any Ableton Live version is running."""
+    try:
+        proc = subprocess.run(
+            ["ps", "-axo", "lstart=,command="],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None, None
+
+    if proc.returncode != 0:
+        return None, None
+
+    app_pattern = re.compile(r"(/[^/\n]*Ableton[^/\n]*\.app)/Contents/MacOS/Live\b", re.IGNORECASE)
+    local_tz = dt.datetime.now().astimezone().tzinfo
+
+    best_app: str | None = None
+    best_launch: dt.datetime | None = None
+    for line in proc.stdout.splitlines():
+        match = app_pattern.search(line)
+        if not match:
+            continue
+        app_path = match.group(1)
+        app_name = Path(app_path).stem
+        lstart_str = " ".join(line[:match.start()].strip().split()[:5])
+        launch_dt: dt.datetime | None = None
+        if lstart_str:
+            try:
+                launch_dt = (
+                    dt.datetime.strptime(lstart_str, "%a %b %d %H:%M:%S %Y")
+                    .replace(tzinfo=local_tz)
+                    .astimezone(dt.timezone.utc)
+                )
+            except ValueError:
+                launch_dt = None
+        if best_app is None or (launch_dt and (best_launch is None or launch_dt > best_launch)):
+            best_app = app_name
+            best_launch = launch_dt
+
+    return best_app, best_launch
+
+
+def find_ableton_log_documents(
+    prefs_dir: Path,
+    ableton_app_name: str | None,
+    launch_dt: dt.datetime | None,
+) -> list[str]:
+    if not prefs_dir.is_dir():
+        return []
+
+    log_files: list[Path] = []
+    for child in prefs_dir.iterdir():
+        if child.is_dir() and child.name.startswith("Live "):
+            log_file = child / "Log.txt"
+            if log_file.is_file():
+                log_files.append(log_file)
+    if not log_files:
+        return []
+
+    if ableton_app_name:
+        ver_match = re.search(r"Live\s+(\d+)", ableton_app_name, re.IGNORECASE)
+        if ver_match:
+            prefix = f"Live {ver_match.group(1)}"
+            matching = [lf for lf in log_files if lf.parent.name.startswith(prefix)]
+            if matching:
+                log_files = matching
+
+    newest_log = max(log_files, key=lambda p: p.stat().st_mtime)
+    since_utc = (launch_dt - dt.timedelta(seconds=60)) if launch_dt else None
+
+    try:
+        size = newest_log.stat().st_size
+        # Read tail up to 4 MB first for speed.
+        read_bytes = min(size, 4_194_304)
+        with newest_log.open("rb") as fh:
+            if size > read_bytes:
+                fh.seek(size - read_bytes)
+            text = fh.read().decode("utf-8", errors="replace")
+        return extract_loaded_als_paths(text, since_utc=since_utc)
+    except OSError:
+        return []
+
+
+def match_project_for_document(
+    doc_path: str,
+    raw_projects: list[dict[str, Any]],
+    root_path: str | None,
+) -> tuple[str | None, str | None]:
+    norm_doc = doc_path.rstrip("/")
+    doc_lower = norm_doc.lower()
+    doc_filename = Path(norm_doc).name
+    doc_stem = Path(norm_doc).stem.lower()
+    doc_parent = Path(norm_doc).parent.name.lower()
+
+    # 1. Exact .als version URL match
+    for proj in raw_projects:
+        for ver in proj.get("versions") or []:
+            v_path = extract_path(ver.get("url"))
+            if v_path and v_path.rstrip("/") == norm_doc:
+                name = str(proj.get("name") or "Untitled").strip()
+                rel = make_relative_path(extract_path(proj.get("folderURL")), root_path, name)
+                return name, rel
+
+    # 2. Longest containing project folder path
+    containing: tuple[int, dict[str, Any]] | None = None
+    for proj in raw_projects:
+        folder = extract_path(proj.get("folderURL"))
+        if folder and doc_path.startswith(folder.rstrip("/") + "/"):
+            if containing is None or len(folder) > containing[0]:
+                containing = (len(folder), proj)
+    if containing is not None:
+        proj = containing[1]
+        name = str(proj.get("name") or "Untitled").strip()
+        rel = make_relative_path(extract_path(proj.get("folderURL")), root_path, name)
+        return name, rel
+
+    # 3. Parent folder name or exact .als filename match
+    for proj in raw_projects:
+        folder = extract_path(proj.get("folderURL"))
+        if folder and Path(folder).name.lower() == doc_parent:
+            name = str(proj.get("name") or "Untitled").strip()
+            return name, make_relative_path(folder, root_path, name)
+        for ver in proj.get("versions") or []:
+            v_path = extract_path(ver.get("url"))
+            if v_path and Path(v_path).name.lower() == doc_filename.lower():
+                name = str(proj.get("name") or "Untitled").strip()
+                return name, make_relative_path(folder, root_path, name)
+
+    # 4. BaseFiles / recovery filename match against project name
+    if doc_stem:
+        for proj in raw_projects:
+            name = str(proj.get("name") or "").strip()
+            if len(name) >= 4 and name.lower() in doc_stem:
+                folder = extract_path(proj.get("folderURL"))
+                return name, make_relative_path(folder, root_path, name)
+
+    return None, None
+
+
+def detect_currently_working_on(
+    raw_projects: list[dict[str, Any]],
+    root_path: str | None,
+    synced_at: str,
+    prefs_dir: Path = DEFAULT_ABLETON_PREFS_DIR,
+    running_override: tuple[str | None, dt.datetime | None] | None = None,
+) -> dict[str, Any]:
+    if running_override is not None:
+        app_name, launch_dt = running_override
+    else:
+        app_name, launch_dt = detect_running_ableton()
+
+    if not app_name:
+        return {
+            "abletonRunning": False,
+            "abletonApp": None,
+            "projectName": None,
+            "relativePath": None,
+            "activeDocument": None,
+            "detectedAt": synced_at,
+        }
+
+    docs = find_ableton_log_documents(prefs_dir, app_name, launch_dt)
+    active_doc_name = Path(docs[0]).name if docs else None
+    proj_name = None
+    rel_path = None
+    for doc_path in docs:
+        proj_name, rel_path = match_project_for_document(doc_path, raw_projects, root_path)
+        if proj_name:
+            active_doc_name = Path(doc_path).name
+            break
+
+    return {
+        "abletonRunning": True,
+        "abletonApp": app_name,
+        "projectName": proj_name,
+        "relativePath": rel_path,
+        "activeDocument": active_doc_name,
+        "detectedAt": synced_at,
+    }
 
 
 def parse_swift_date(value: Any) -> str | None:
@@ -110,7 +369,13 @@ def make_relative_path(folder_path: str | None, root_path: str | None, fallback_
     return Path(folder_path).name or fallback_name
 
 
-def build_snapshot(data_dir: Path = DEFAULT_DATA_DIR, now: dt.datetime | None = None) -> dict[str, Any]:
+def build_snapshot(
+    data_dir: Path = DEFAULT_DATA_DIR,
+    now: dt.datetime | None = None,
+    detect_session: bool = True,
+    ableton_prefs_dir: Path = DEFAULT_ABLETON_PREFS_DIR,
+    running_ableton_override: tuple[str | None, dt.datetime | None] | None = None,
+) -> dict[str, Any]:
     now_dt = now or dt.datetime.now(tz=dt.timezone.utc)
     synced_at = now_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
@@ -196,6 +461,7 @@ def build_snapshot(data_dir: Path = DEFAULT_DATA_DIR, now: dt.datetime | None = 
 
         priority_raw = meta.get("priority") if isinstance(meta, dict) else None
         priority_label = f"P{priority_raw}" if isinstance(priority_raw, int) else None
+        raw_activity = proj.get("activity") if isinstance(proj.get("activity"), dict) else {}
 
         sanitized_projects.append(
             {
@@ -203,6 +469,7 @@ def build_snapshot(data_dir: Path = DEFAULT_DATA_DIR, now: dt.datetime | None = 
                 "relativePath": rel_path,
                 "isFavourite": bool(folder_path and folder_path in favorites_set),
                 "stage": stage_title,
+                "stageChangedAt": parse_swift_date(progress.get("stageChangedAt")) if isinstance(progress, dict) else None,
                 "sparkRating": progress.get("sparkRating", 0) if isinstance(progress, dict) else 0,
                 "nextMove": (progress.get("nextMove") or "").strip() if isinstance(progress, dict) else "",
                 "rating": meta.get("rating") if isinstance(meta, dict) else None,
@@ -226,7 +493,15 @@ def build_snapshot(data_dir: Path = DEFAULT_DATA_DIR, now: dt.datetime | None = 
                 "todos": todos,
                 "exports": exports[:25],
                 "versions": versions[:25],
+                "creationDate": parse_swift_date(proj.get("creationDate")),
                 "latestModification": parse_swift_date(proj.get("latestModification")),
+                "activity": {
+                    "backupCount": raw_activity.get("backupCount", 0),
+                    "sessionCount": raw_activity.get("sessionCount", 0),
+                    "estimatedWorkTimeSeconds": raw_activity.get("estimatedWorkTime", 0),
+                    "firstSave": parse_swift_date(raw_activity.get("firstSave")),
+                    "latestSave": parse_swift_date(raw_activity.get("latestSave")),
+                },
             }
         )
 
@@ -247,20 +522,43 @@ def build_snapshot(data_dir: Path = DEFAULT_DATA_DIR, now: dt.datetime | None = 
             }
         )
 
+    currently_working_on = (
+        detect_currently_working_on(
+            raw_projects,
+            root_path,
+            synced_at,
+            prefs_dir=ableton_prefs_dir,
+            running_override=running_ableton_override,
+        )
+        if detect_session
+        else {
+            "abletonRunning": False,
+            "abletonApp": None,
+            "projectName": None,
+            "relativePath": None,
+            "activeDocument": None,
+            "detectedAt": synced_at,
+        }
+    )
+
     return {
         "version": 1,
         "syncedAt": synced_at,
         "libraryUpdatedAt": library_updated_at,
+        "currentlyWorkingOn": currently_working_on,
         "projects": sanitized_projects,
         "dailyFocus": daily_focus,
     }
 
 
 def snapshot_digest(snapshot: dict[str, Any]) -> str:
-    # Exclude syncedAt so identical data doesn't trigger redundant uploads.
+    # Exclude syncedAt and detectedAt so unchanged state doesn't trigger redundant uploads.
+    cur = dict(snapshot.get("currentlyWorkingOn") or {})
+    cur.pop("detectedAt", None)
     stable = {
         "version": snapshot.get("version"),
         "libraryUpdatedAt": snapshot.get("libraryUpdatedAt"),
+        "currentlyWorkingOn": cur,
         "projects": snapshot.get("projects"),
         "dailyFocus": snapshot.get("dailyFocus"),
     }

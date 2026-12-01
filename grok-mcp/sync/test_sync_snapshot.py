@@ -42,7 +42,15 @@ class SyncSnapshotTests(unittest.TestCase):
                                     "key": "F♯ minor",
                                     "tags": ["Ambient"],
                                     "plugins": ["ValhallaVintageVerb"],
+                                    "creationDate": apple_ts - 86400,
                                     "latestModification": apple_ts,
+                                    "activity": {
+                                        "backupCount": 14,
+                                        "sessionCount": 5,
+                                        "estimatedWorkTime": 10800,
+                                        "firstSave": apple_ts - 86400,
+                                        "latestSave": apple_ts,
+                                    },
                                     "tracks": [
                                         {
                                             "url": f"file://{project_dir}/Exports/Solar%20Drift%20v3.wav",
@@ -87,6 +95,7 @@ class SyncSnapshotTests(unittest.TestCase):
                     {
                         project_dir: {
                             "stage": 4,
+                            "stageChangedAt": apple_ts,
                             "nextMove": "Check sub bass in mono",
                             "sparkRating": 5,
                         }
@@ -119,16 +128,43 @@ class SyncSnapshotTests(unittest.TestCase):
             )
 
             fixed_now = dt.datetime(2026, 12, 1, 17, 30, 0, tzinfo=dt.timezone.utc)
-            snap = ss.build_snapshot(data_dir, now=fixed_now)
+            log_local_ts = (fixed_now - dt.timedelta(minutes=10)).astimezone().strftime("%Y-%m-%dT%H:%M:%S.%f")
+            prefs_dir = data_dir / "AbletonPrefs"
+            live_12_dir = prefs_dir / "Live 12.1"
+            live_12_dir.mkdir(parents=True)
+            (live_12_dir / "Log.txt").write_text(
+                f'{log_local_ts}: info: Loading document "{project_dir}/Solar Drift v3.als"\n',
+                encoding="utf-8",
+            )
+
+            snap = ss.build_snapshot(
+                data_dir,
+                now=fixed_now,
+                detect_session=True,
+                ableton_prefs_dir=prefs_dir,
+                running_ableton_override=("Ableton Live 12 Suite", fixed_now - dt.timedelta(minutes=30)),
+            )
 
             self.assertEqual(snap["syncedAt"], "2026-12-01T17:30:00Z")
             self.assertEqual(snap["libraryUpdatedAt"], "2026-12-01T12:00:00Z")
             self.assertEqual(len(snap["projects"]), 1)
 
+            cur = snap["currentlyWorkingOn"]
+            self.assertTrue(cur["abletonRunning"])
+            self.assertEqual(cur["abletonApp"], "Ableton Live 12 Suite")
+            self.assertEqual(cur["projectName"], "Solar Drift")
+            self.assertEqual(cur["relativePath"], "2026/Solar Drift")
+            self.assertEqual(cur["activeDocument"], "Solar Drift v3.als")
+
             proj = snap["projects"][0]
             self.assertEqual(proj["relativePath"], "2026/Solar Drift")
             self.assertTrue(proj["isFavourite"])
             self.assertEqual(proj["stage"], "Mix")
+            self.assertEqual(proj["stageChangedAt"], "2026-12-01T12:00:00Z")
+            self.assertEqual(proj["creationDate"], "2026-11-30T12:00:00Z")
+            self.assertEqual(proj["activity"]["backupCount"], 14)
+            self.assertEqual(proj["activity"]["sessionCount"], 5)
+            self.assertEqual(proj["activity"]["estimatedWorkTimeSeconds"], 10800)
             self.assertEqual(proj["priority"], "P1")
             self.assertEqual(proj["notes"], "Needs wider synth pad")
             self.assertEqual(proj["exports"][0]["name"], "Solar Drift v3.wav")

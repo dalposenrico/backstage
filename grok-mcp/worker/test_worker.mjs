@@ -32,6 +32,14 @@ const SAMPLE_SNAPSHOT = {
   version: 1,
   syncedAt: "2026-12-01T16:30:00Z",
   libraryUpdatedAt: "2026-12-01T16:25:00Z",
+  currentlyWorkingOn: {
+    abletonRunning: true,
+    abletonApp: "Ableton Live 12 Suite",
+    projectName: "Solar Drift",
+    relativePath: "2026/Solar Drift",
+    activeDocument: "Solar Drift v3.als",
+    detectedAt: "2026-12-01T16:30:00Z",
+  },
   projects: [
     {
       name: "Solar Drift",
@@ -54,7 +62,15 @@ const SAMPLE_SNAPSHOT = {
       ],
       exports: [{ name: "Solar Drift v3.wav", folder: "Exports", modifiedAt: "2026-12-01T15:00:00Z" }],
       versions: [{ name: "Solar Drift v3.als", modifiedAt: "2026-12-01T14:00:00Z" }],
+      creationDate: "2026-11-28T10:00:00Z",
       latestModification: "2026-12-01T15:00:00Z",
+      activity: {
+        backupCount: 12,
+        sessionCount: 4,
+        estimatedWorkTimeSeconds: 9000,
+        firstSave: "2026-11-28T10:00:00Z",
+        latestSave: "2026-12-01T14:00:00Z",
+      },
     },
     {
       name: "Night Pulse",
@@ -151,9 +167,26 @@ test("syncs snapshot and serves MCP initialize, tools/list, and tools/call", asy
     env
   );
   const listJson = await listRes.json();
-  assert.equal(listJson.result.tools.length, 5);
+  assert.equal(listJson.result.tools.length, 6);
 
-  // search_projects
+  // get_current_session
+  const currentRes = await worker.fetch(
+    makeRequest("/mcp", {
+      token: env.MCP_TOKEN,
+      body: {
+        jsonrpc: "2.0",
+        id: 20,
+        method: "tools/call",
+        params: { name: "get_current_session", arguments: {} },
+      },
+    }),
+    env
+  );
+  const currentPayload = JSON.parse((await currentRes.json()).result.content[0].text);
+  assert.equal(currentPayload.currentlyWorkingOn.abletonRunning, true);
+  assert.equal(currentPayload.project.name, "Solar Drift");
+
+  // search_projects with modified_after
   const searchRes = await worker.fetch(
     makeRequest("/mcp", {
       token: env.MCP_TOKEN,
@@ -163,7 +196,12 @@ test("syncs snapshot and serves MCP initialize, tools/list, and tools/call", asy
         method: "tools/call",
         params: {
           name: "search_projects",
-          arguments: { favourite_only: true, min_bpm: 120, max_bpm: 126 },
+          arguments: {
+            favourite_only: true,
+            min_bpm: 120,
+            max_bpm: 126,
+            modified_after: "2026-12-01",
+          },
         },
       },
     }),
@@ -172,6 +210,8 @@ test("syncs snapshot and serves MCP initialize, tools/list, and tools/call", asy
   const searchPayload = JSON.parse((await searchRes.json()).result.content[0].text);
   assert.equal(searchPayload.totalMatches, 1);
   assert.equal(searchPayload.projects[0].name, "Solar Drift");
+  assert.equal(searchPayload.projects[0].latestExport.name, "Solar Drift v3.wav");
+  assert.equal(searchPayload.projects[0].activity.backupCount, 12);
 
   // list_open_todos
   const todosRes = await worker.fetch(

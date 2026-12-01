@@ -78,6 +78,10 @@ async function handleSync(request, env) {
     version: payload.version ?? 1,
     syncedAt: payload.syncedAt ?? new Date().toISOString(),
     libraryUpdatedAt: payload.libraryUpdatedAt ?? null,
+    currentlyWorkingOn:
+      payload.currentlyWorkingOn && typeof payload.currentlyWorkingOn === "object"
+        ? payload.currentlyWorkingOn
+        : null,
     projects: payload.projects,
     dailyFocus: Array.isArray(payload.dailyFocus) ? payload.dailyFocus : [],
   };
@@ -211,7 +215,17 @@ const TOOL_DEFINITIONS = [
   {
     name: "get_studio_summary",
     description:
-      "Get an overview of synced goodvibrations HQ projects: sync timestamp, total counts, favourites, open todos, daily focus count, and breakdown by stage.",
+      "Get an overview of synced goodvibrations HQ projects: currently open Ableton session (if any), sync timestamp, total counts, favourites, open todos, daily focus count, recent projects, and breakdown by stage.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_current_session",
+    description:
+      "Check what the user is currently working on (whether any Ableton Live version is open, active .als file, and full details for the matched project if found).",
     inputSchema: {
       type: "object",
       properties: {},
@@ -221,7 +235,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "search_projects",
     description:
-      "Search synced music projects by name, folder, tags, plugins, notes, next move, BPM range, musical key, stage, or favourite status.",
+      "Search synced music projects by name, folder, tags, plugins, notes, next move, BPM range, musical key, stage, favourite status, or edit date range.",
     inputSchema: {
       type: "object",
       properties: {
@@ -241,6 +255,14 @@ const TOOL_DEFINITIONS = [
         max_bpm: { type: "number", description: "Maximum BPM filter." },
         musical_key: { type: "string", description: "Case-insensitive substring match against musical key." },
         has_open_todos: { type: "boolean", description: "If true, only projects with open todos." },
+        modified_after: {
+          type: "string",
+          description: "ISO date/timestamp filter (inclusive), e.g. '2026-11-25' or '2026-11-25T00:00:00Z'.",
+        },
+        modified_before: {
+          type: "string",
+          description: "ISO date/timestamp filter (inclusive), e.g. '2026-12-01'.",
+        },
         limit: {
           type: "integer",
           description: "Maximum results to return (default 20, max 100).",
@@ -334,6 +356,7 @@ async function executeTool(name, args, env) {
       return {
         syncedAt: snapshot.syncedAt,
         libraryUpdatedAt: snapshot.libraryUpdatedAt,
+        currentlyWorkingOn: snapshot.currentlyWorkingOn ?? null,
         totalProjects: projects.length,
         favouritesCount,
         openTodosCount,
@@ -347,10 +370,39 @@ async function executeTool(name, args, env) {
       };
     }
 
+    case "get_current_session": {
+      const current = snapshot.currentlyWorkingOn ?? {
+        abletonRunning: false,
+        abletonApp: null,
+        projectName: null,
+        relativePath: null,
+        activeDocument: null,
+        detectedAt: snapshot.syncedAt,
+      };
+      let matchedProject = null;
+      if (current.relativePath) {
+        matchedProject =
+          projects.find((p) => p.relativePath === current.relativePath) || null;
+      }
+      if (!matchedProject && current.projectName) {
+        matchedProject =
+          projects.find(
+            (p) => p.name.toLowerCase() === current.projectName.toLowerCase()
+          ) || null;
+      }
+      return {
+        syncedAt: snapshot.syncedAt,
+        currentlyWorkingOn: current,
+        project: matchedProject,
+      };
+    }
+
     case "search_projects": {
       const q = (args.query || "").trim().toLowerCase();
       const stageFilter = (args.stage || "").trim().toLowerCase();
       const keyFilter = (args.musical_key || "").trim().toLowerCase();
+      const modifiedAfter = parseBoundIso(args.modified_after, false);
+      const modifiedBefore = parseBoundIso(args.modified_before, true);
       const limit = clampInt(args.limit, 20, 1, 100);
 
       const matches = projects
@@ -361,6 +413,12 @@ async function executeTool(name, args, env) {
             return false;
           }
           if (typeof args.max_bpm === "number" && (p.bpm ?? Infinity) > args.max_bpm) {
+            return false;
+          }
+          if (modifiedAfter && (!p.latestModification || p.latestModification < modifiedAfter)) {
+            return false;
+          }
+          if (modifiedBefore && (!p.latestModification || p.latestModification > modifiedBefore)) {
             return false;
           }
           const effectiveKey = (p.musicalKey || p.key || "").toLowerCase();
@@ -472,10 +530,13 @@ async function executeTool(name, args, env) {
 
 function compactProjectSummary(p) {
   const openTodos = (p.todos || []).filter((t) => !t.isCompleted).length;
+  const exports = p.exports || [];
+  const versions = p.versions || [];
   return {
     name: p.name,
     relativePath: p.relativePath,
     stage: p.stage,
+    stageChangedAt: p.stageChangedAt || null,
     sparkRating: p.sparkRating || 0,
     rating: p.rating || null,
     priority: p.priority || null,
@@ -485,9 +546,23 @@ function compactProjectSummary(p) {
     nextMove: p.nextMove || null,
     openTodosCount: openTodos,
     hasNotes: Boolean(p.notes && p.notes.trim().length > 0),
-    exportsCount: (p.exports || []).length,
+    exportsCount: exports.length,
+    latestExport: exports[0] || null,
+    latestVersion: versions[0] || null,
+    creationDate: p.creationDate || null,
     latestModification: p.latestModification || null,
+    activity: p.activity || null,
   };
+}
+
+function parseBoundIso(raw, isUpperBound) {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return isUpperBound ? `${trimmed}T23:59:59Z` : `${trimmed}T00:00:00Z`;
+  }
+  return trimmed;
 }
 
 async function loadSnapshot(env) {
