@@ -51,6 +51,22 @@ public struct AbletonSampleRef: Sendable, Identifiable, Equatable {
         self.absolutePath = absolutePath
         self.isMissing = isMissing
     }
+
+    public func resolvedURL(projectFolderURL: URL?) -> URL? {
+        if let rel = relativePath, !rel.isEmpty, let projectFolderURL {
+            let candidate = projectFolderURL.appendingPathComponent(rel).standardizedFileURL
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        if let abs = absolutePath, !abs.isEmpty {
+            let candidate = URL(fileURLWithPath: abs).standardizedFileURL
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        return nil
+    }
 }
 
 public struct AbletonClip: Sendable, Identifiable, Equatable {

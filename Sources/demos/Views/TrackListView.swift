@@ -496,7 +496,12 @@ struct TrackListView: View {
     @ViewBuilder
     private func arrangementView(_ project: Project) -> some View {
         if let arrangement {
-            ArrangementTimelineView(arrangement: arrangement, projectName: project.name)
+            ArrangementTimelineView(
+                arrangement: arrangement,
+                projectName: project.name,
+                projectFolderURL: project.folderURL,
+                onStartClipPlayback: { player.pause() }
+            )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if isLoadingArrangement {
             arrangementLoadingView

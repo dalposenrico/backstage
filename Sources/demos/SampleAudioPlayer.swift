@@ -19,6 +19,7 @@ public final class SampleAudioPlayer: NSObject, ObservableObject, AVAudioPlayerD
 
     public func play(sampleId: String, url: URL) {
         stop()
+        MidiClipPlayer.shared.stop()
 
         guard FileManager.default.fileExists(atPath: url.path) else { return }
 
@@ -32,12 +33,14 @@ public final class SampleAudioPlayer: NSObject, ObservableObject, AVAudioPlayerD
             self.currentSampleId = sampleId
             self.playbackProgress = 0.0
 
-            progressTimer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
+            let timer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self = self, let player = self.player, player.isPlaying, player.duration > 0 else { return }
-                    self.playbackProgress = player.currentTime / player.duration
+                    self.playbackProgress = min(1.0, max(0.0, player.currentTime / player.duration))
                 }
             }
+            RunLoop.main.add(timer, forMode: .common)
+            progressTimer = timer
         } catch {
             print("Failed to play sample: \(error.localizedDescription)")
             stop()
@@ -65,7 +68,8 @@ public final class SampleAudioPlayer: NSObject, ObservableObject, AVAudioPlayerD
     }
 
     nonisolated public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self, self.player === player else { return }
             self.stop()
         }
     }

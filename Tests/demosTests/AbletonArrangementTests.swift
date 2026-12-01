@@ -277,4 +277,97 @@ final class AbletonArrangementTests: XCTestCase {
         // Total arrangement length should be expanded to fit the locator at beat 64
         XCTAssertGreaterThanOrEqual(arrangement.totalLengthBeats, 64.0)
     }
+
+    func testSampleRefResolvedURLPrefersRelativePathAndFallsBackToAbsolutePath() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AbletonArrangementSampleTests-\(UUID().uuidString)", isDirectory: true)
+        let projectDir = tempRoot.appendingPathComponent("My Song Project", isDirectory: true)
+        let recordedDir = projectDir.appendingPathComponent("Samples/Recorded", isDirectory: true)
+        let externalDir = tempRoot.appendingPathComponent("External", isDirectory: true)
+        try FileManager.default.createDirectory(at: recordedDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: externalDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let localSample = recordedDir.appendingPathComponent("Vocal.wav")
+        let externalSample = externalDir.appendingPathComponent("Kick.wav")
+        try Data("wav".utf8).write(to: localSample)
+        try Data("wav".utf8).write(to: externalSample)
+
+        let bothPresentRef = AbletonSampleRef(
+            fileName: "Vocal.wav",
+            relativePath: "Samples/Recorded/Vocal.wav",
+            absolutePath: externalSample.path,
+            isMissing: false
+        )
+        XCTAssertEqual(bothPresentRef.resolvedURL(projectFolderURL: projectDir)?.path, localSample.standardizedFileURL.path)
+
+        let parentTraversalRef = AbletonSampleRef(
+            fileName: "Kick.wav",
+            relativePath: "../External/Kick.wav",
+            absolutePath: nil,
+            isMissing: false
+        )
+        XCTAssertEqual(parentTraversalRef.resolvedURL(projectFolderURL: projectDir)?.path, externalSample.standardizedFileURL.path)
+
+        let fallbackRef = AbletonSampleRef(
+            fileName: "Kick.wav",
+            relativePath: "Samples/Missing.wav",
+            absolutePath: externalSample.path,
+            isMissing: false
+        )
+        XCTAssertEqual(fallbackRef.resolvedURL(projectFolderURL: projectDir)?.path, externalSample.standardizedFileURL.path)
+
+        let missingRef = AbletonSampleRef(
+            fileName: "Ghost.wav",
+            relativePath: "Samples/Ghost.wav",
+            absolutePath: "/nonexistent/Ghost.wav",
+            isMissing: true
+        )
+        XCTAssertNil(missingRef.resolvedURL(projectFolderURL: projectDir))
+    }
+
+    func testArrangementParserDecodesXMLEntitiesInSamplePaths() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AbletonArrangementXMLTests-\(UUID().uuidString)", isDirectory: true)
+        let samplesDir = tempRoot.appendingPathComponent("Samples/Drums & Perc", isDirectory: true)
+        try FileManager.default.createDirectory(at: samplesDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let sampleFile = samplesDir.appendingPathComponent("Enrico's Clap.wav")
+        try Data("wav".utf8).write(to: sampleFile)
+
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Ableton MajorVersion="5" MinorVersion="12.0_12049" SchemaChangeCount="3" Creator="Ableton Live 12.0">
+            <LiveSet>
+                <Tracks>
+                    <AudioTrack Id="1">
+                        <Name><EffectiveName Value="Clap"/></Name>
+                        <DeviceChain><MainSequencer><ClipTimeable><ArrangerAutomation><Events>
+                            <AudioClip Id="10" Time="0.0">
+                                <CurrentStart Value="0.0"/>
+                                <CurrentEnd Value="4.0"/>
+                                <Name Value="Enrico&apos;s Clap.wav"/>
+                                <SampleRef>
+                                    <FileRef>
+                                        <RelativePath Value="Samples/Drums &amp; Perc/Enrico&apos;s Clap.wav"/>
+                                        <Path Value="/missing/Drums &amp; Perc/Enrico&apos;s Clap.wav"/>
+                                    </FileRef>
+                                </SampleRef>
+                            </AudioClip>
+                        </Events></ArrangerAutomation></ClipTimeable></MainSequencer></DeviceChain>
+                    </AudioTrack>
+                </Tracks>
+            </LiveSet>
+        </Ableton>
+        """
+
+        let arrangement = AbletonArrangementParser.parse(xml: xml, projectFolderURL: tempRoot)
+        let sampleRef = arrangement.tracks.first?.clips.first?.sampleRef
+        XCTAssertNotNil(sampleRef)
+        XCTAssertEqual(sampleRef?.fileName, "Enrico's Clap.wav")
+        XCTAssertEqual(sampleRef?.relativePath, "Samples/Drums & Perc/Enrico's Clap.wav")
+        XCTAssertFalse(sampleRef?.isMissing ?? true)
+        XCTAssertEqual(sampleRef?.resolvedURL(projectFolderURL: tempRoot)?.path, sampleFile.standardizedFileURL.path)
+    }
 }

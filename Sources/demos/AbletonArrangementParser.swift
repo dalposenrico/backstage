@@ -687,20 +687,19 @@ public enum AbletonArrangementParser {
         guard clipBody.contains("<SampleRef>") else { return nil }
 
         let name = extractAttribute(regex: nameAttrRegex, in: clipBody) ?? "Audio"
-        let path = extractAttribute(regex: pathAttrRegex, in: clipBody)
-        let relativePath = extractAttribute(regex: relativePathAttrRegex, in: clipBody)
+        let path = extractAttribute(regex: pathAttrRegex, in: clipBody).map(decodeXMLEntities)
+        let relativePath = extractAttribute(regex: relativePathAttrRegex, in: clipBody).map(decodeXMLEntities)
 
-        var exists = false
-        if let path, !path.isEmpty {
-            exists = FileManager.default.fileExists(atPath: path)
-        }
-        if !exists, let relativePath, let projectFolderURL {
-            let resolved = projectFolderURL.appendingPathComponent(relativePath).path
-            exists = FileManager.default.fileExists(atPath: resolved)
-        }
+        let ref = AbletonSampleRef(
+            fileName: decodeXMLEntities(name),
+            relativePath: relativePath,
+            absolutePath: path,
+            isMissing: false
+        )
+        let exists = ref.resolvedURL(projectFolderURL: projectFolderURL) != nil
 
         return AbletonSampleRef(
-            fileName: decodeXMLEntities(name),
+            fileName: ref.fileName,
             relativePath: relativePath,
             absolutePath: path,
             isMissing: !exists

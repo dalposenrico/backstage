@@ -4,7 +4,10 @@ import AppKit
 struct ArrangementTimelineView: View {
     let arrangement: AbletonArrangement
     let projectName: String
+    let projectFolderURL: URL?
+    let onStartClipPlayback: (() -> Void)?
     @StateObject private var midiPlayer = MidiClipPlayer.shared
+    @StateObject private var samplePlayer = SampleAudioPlayer.shared
     @State private var selectedClip: AbletonClip?
     @State private var zoomLevel: Double = 1.0 // 0.04 to 4.0
     @State private var hoveredClipId: String?
@@ -28,9 +31,16 @@ struct ArrangementTimelineView: View {
         max(viewportWidth - trackHeaderWidth, CGFloat(arrangement.totalLengthBeats) * pixelsPerBeat)
     }
 
-    init(arrangement: AbletonArrangement, projectName: String) {
+    init(
+        arrangement: AbletonArrangement,
+        projectName: String,
+        projectFolderURL: URL? = nil,
+        onStartClipPlayback: (() -> Void)? = nil
+    ) {
         self.arrangement = arrangement
         self.projectName = projectName
+        self.projectFolderURL = projectFolderURL
+        self.onStartClipPlayback = onStartClipPlayback
         _selectedClip = State(initialValue: arrangement.midiClips.first ?? arrangement.tracks.first?.clips.first)
     }
 
@@ -267,6 +277,22 @@ struct ArrangementTimelineView: View {
                 clipDetailFooter(clip)
             }
         }
+        .onChange(of: arrangement) { oldArrangement, newArrangement in
+            stopClipPlaybackIfOwned(by: oldArrangement)
+            if let currentId = selectedClip?.id {
+                let stillExists = newArrangement.tracks.contains { track in
+                    track.clips.contains { $0.id == currentId }
+                }
+                if !stillExists {
+                    selectedClip = newArrangement.midiClips.first ?? newArrangement.tracks.first?.clips.first
+                }
+            } else {
+                selectedClip = newArrangement.midiClips.first ?? newArrangement.tracks.first?.clips.first
+            }
+        }
+        .onDisappear {
+            stopClipPlaybackIfOwned(by: arrangement)
+        }
     }
 
     // MARK: - Ruler View (Adaptive interval based on zoom)
@@ -489,13 +515,30 @@ struct ArrangementTimelineView: View {
         let x = CGFloat(clip.startTimeBeats) * pixelsPerBeat
         let width = max(2.0, CGFloat(clip.durationBeats) * pixelsPerBeat)
         let isSelected = selectedClip?.id == clip.id
-        let isPlaying = midiPlayer.isPlaying && midiPlayer.currentClipId == clip.id
+        let isPlaying = isClipPlaying(clip)
+        let isHovered = hoveredClipId == clip.id
+        let canPlay = canPlayClip(clip)
+        let progress = isPlaying ? clipPlaybackProgress(clip) : 0.0
         let showHeader = width >= 28.0
 
         return VStack(spacing: 0) {
             if showHeader {
                 // 1. Clip Header (dark strip with clip name, DAWbro style)
                 HStack(spacing: 4) {
+                    if isPlaying {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 6.5, weight: .bold))
+                            .foregroundColor(.white)
+                    } else if isHovered && canPlay {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 6.5, weight: .bold))
+                            .foregroundColor(.white.opacity(0.95))
+                    } else if isHovered && !clip.isMidi && !canPlay {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 6.5))
+                            .foregroundColor(.orange)
+                    }
+
                     Text(clip.name)
                         .font(.system(size: 8, weight: .bold))
                         .foregroundColor(Color.white.opacity(0.95))
@@ -504,7 +547,7 @@ struct ArrangementTimelineView: View {
                 }
                 .padding(.horizontal, 4)
                 .frame(height: 11)
-                .background(Color.black.opacity(0.38))
+                .background(isPlaying ? Color.black.opacity(0.52) : Color.black.opacity(0.38))
 
                 Divider().background(Color.black.opacity(0.2))
             }
@@ -518,32 +561,136 @@ struct ArrangementTimelineView: View {
                         SampleWaveformCanvas(clip: clip, trackName: track.name, width: width, height: showHeader ? trackHeight - 17 : trackHeight - 5)
                     }
                 }
+
+                if !showHeader && width >= 16.0 && (isPlaying || (isHovered && canPlay)) {
+                    Image(systemName: isPlaying ? "stop.fill" : "play.fill")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(3)
+                        .background(Color.black.opacity(0.55), in: Circle())
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: width, height: trackHeight - 5)
-        .background(clip.color.opacity(isSelected ? 0.95 : 0.82))
+        .background(clip.color.opacity(isPlaying ? 0.98 : (isSelected ? 0.95 : (isHovered ? 0.90 : 0.82))))
+        .overlay(alignment: .leading) {
+            if isPlaying && progress > 0.0 {
+                Rectangle()
+                    .fill(Color.white)
+                    .frame(width: 1.5)
+                    .shadow(color: .black.opacity(0.65), radius: 1)
+                    .offset(x: CGFloat(progress) * max(0, width - 1.5))
+                    .allowsHitTesting(false)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: min(3.5, width / 2.0)))
         .overlay {
             RoundedRectangle(cornerRadius: min(3.5, width / 2.0))
                 .stroke(
-                    isPlaying
+                    isPlaying || isSelected
                         ? Color.white
-                        : (isSelected ? Color.white : Color.black.opacity(0.35)),
-                    lineWidth: isSelected || isPlaying ? 1.5 : 0.75
+                        : (isHovered && canPlay ? Color.white.opacity(0.55) : Color.black.opacity(0.35)),
+                    lineWidth: isPlaying ? 1.75 : (isSelected ? 1.5 : (isHovered && canPlay ? 1.0 : 0.75))
                 )
         }
+        .shadow(color: isPlaying ? clip.color.opacity(0.45) : .clear, radius: isPlaying ? 4 : 0)
         .offset(x: x, y: 2.5)
         .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                hoveredClipId = clip.id
+            } else if hoveredClipId == clip.id {
+                hoveredClipId = nil
+            }
+        }
         .onTapGesture {
             selectedClip = clip
+            toggleClipPlayback(clip)
         }
         .onDrag {
             exportClipForDrag(clip)
         }
-        .help("\(clip.name) (\(clip.isMidi ? "MIDI" : "Audio")) · Click to inspect, drag to Ableton Live")
+        .help(clipHelpText(clip))
     }
 
+    // MARK: - Clip Playback Helpers
+
+    private func resolvedSampleURL(for clip: AbletonClip) -> URL? {
+        clip.sampleRef?.resolvedURL(projectFolderURL: projectFolderURL)
+    }
+
+    private func canPlayClip(_ clip: AbletonClip) -> Bool {
+        if clip.isMidi {
+            return !clip.notes.isEmpty
+        }
+        return resolvedSampleURL(for: clip) != nil
+    }
+
+    private func isClipPlaying(_ clip: AbletonClip) -> Bool {
+        if clip.isMidi {
+            return midiPlayer.isPlaying && midiPlayer.currentClipId == clip.id
+        }
+        return samplePlayer.isPlaying && samplePlayer.currentSampleId == clip.id
+    }
+
+    private func clipPlaybackProgress(_ clip: AbletonClip) -> Double {
+        clip.isMidi ? midiPlayer.playbackProgress : samplePlayer.playbackProgress
+    }
+
+    private func toggleClipPlayback(_ clip: AbletonClip) {
+        if clip.isMidi {
+            guard !clip.notes.isEmpty else {
+                stopAllClipPlayback()
+                return
+            }
+            if midiPlayer.isPlaying && midiPlayer.currentClipId == clip.id {
+                midiPlayer.stop()
+            } else {
+                onStartClipPlayback?()
+                midiPlayer.play(clip: clip, tempo: arrangement.tempo)
+            }
+            return
+        }
+
+        guard let url = resolvedSampleURL(for: clip) else {
+            stopAllClipPlayback()
+            return
+        }
+        if samplePlayer.isPlaying && samplePlayer.currentSampleId == clip.id {
+            samplePlayer.stop()
+        } else {
+            onStartClipPlayback?()
+            samplePlayer.play(sampleId: clip.id, url: url)
+        }
+    }
+
+    private func stopAllClipPlayback() {
+        midiPlayer.stop()
+        samplePlayer.stop()
+    }
+
+    private func stopClipPlaybackIfOwned(by targetArrangement: AbletonArrangement) {
+        let clipIds = Set(targetArrangement.tracks.flatMap { $0.clips.map(\.id) })
+        if midiPlayer.isPlaying, let currentId = midiPlayer.currentClipId, clipIds.contains(currentId) {
+            midiPlayer.stop()
+        }
+        if samplePlayer.isPlaying, let currentId = samplePlayer.currentSampleId, clipIds.contains(currentId) {
+            samplePlayer.stop()
+        }
+    }
+
+    private func clipHelpText(_ clip: AbletonClip) -> String {
+        if clip.isMidi {
+            return clip.notes.isEmpty
+                ? "\(clip.name) (MIDI · Empty clip)"
+                : "\(clip.name) (MIDI) · Click to play/stop, drag to Ableton Live"
+        }
+        if resolvedSampleURL(for: clip) != nil {
+            return "\(clip.name) (Audio) · Click to play/stop"
+        }
+        return "\(clip.name) (Audio · Missing sample file)"
+    }
 
     // MARK: - Footer & Drag-to-DAW
 
@@ -564,8 +711,8 @@ struct ArrangementTimelineView: View {
                 .foregroundColor(.secondaryText)
 
             if clip.isMidi {
-                let noteCount = !clip.notes.isEmpty ? clip.notes.count : 8
-                Text("\(noteCount) notes")
+                let noteCount = clip.notes.count
+                Text("\(noteCount) \(noteCount == 1 ? "note" : "notes")")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundColor(.secondaryText)
 
@@ -577,45 +724,71 @@ struct ArrangementTimelineView: View {
                         .foregroundColor(.tertiaryText)
                 }
 
-                // Play / Audition Button
-                Button {
-                    midiPlayer.toggle(clip: clip, tempo: arrangement.tempo)
-                } label: {
-                    Label(
-                        midiPlayer.isPlaying && midiPlayer.currentClipId == clip.id ? "Stop Audition" : "Audition Clip",
-                        systemImage: midiPlayer.isPlaying && midiPlayer.currentClipId == clip.id ? "stop.fill" : "play.fill"
-                    )
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.accent, in: RoundedRectangle(cornerRadius: 5))
-                }
-                .buttonStyle(.plain)
+                if canPlayClip(clip) {
+                    auditionButton(for: clip)
 
-                // Drag to DAW button badge
-                HStack(spacing: 4) {
-                    Image(systemName: "hand.draw.fill")
-                        .font(.system(size: 9))
-                    Text("Drag clip directly into Ableton")
+                    // Drag to DAW button badge
+                    HStack(spacing: 4) {
+                        Image(systemName: "hand.draw.fill")
+                            .font(.system(size: 9))
+                        Text("Drag clip directly into Ableton")
+                            .font(.system(size: 10, weight: .medium))
+                    }
+                    .foregroundColor(.secondaryText)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.06), in: Capsule())
+                    .onDrag {
+                        exportClipForDrag(clip)
+                    }
+                } else {
+                    Text("Empty MIDI clip")
                         .font(.system(size: 10, weight: .medium))
-                }
-                .foregroundColor(.secondaryText)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color.white.opacity(0.06), in: Capsule())
-                .onDrag {
-                    exportClipForDrag(clip)
+                        .foregroundColor(.tertiaryText)
                 }
             } else if let sample = clip.sampleRef {
+                let sampleURL = resolvedSampleURL(for: clip)
+                let isMissing = sampleURL == nil
+
                 HStack(spacing: 4) {
-                    Image(systemName: sample.isMissing ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .foregroundColor(sample.isMissing ? .orange : .green)
+                    Image(systemName: isMissing ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundColor(isMissing ? .orange : .green)
                         .font(.system(size: 10))
                     Text(sample.fileName)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundColor(.secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
+
+                if let sampleURL {
+                    auditionButton(for: clip)
+
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([sampleURL])
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "folder")
+                                .font(.system(size: 9))
+                            Text("Reveal")
+                                .font(.system(size: 10, weight: .medium))
+                        }
+                        .foregroundColor(.secondaryText)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.06), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Reveal sample in Finder")
+                } else {
+                    Text("Sample file missing")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.orange)
+                }
+            } else {
+                Text("No audio file linked")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(.tertiaryText)
             }
 
             Spacer()
@@ -625,9 +798,35 @@ struct ArrangementTimelineView: View {
         .background(Color.sidebarBg.opacity(0.9))
     }
 
+    private func auditionButton(for clip: AbletonClip) -> some View {
+        let isPlaying = isClipPlaying(clip)
+        return Button {
+            toggleClipPlayback(clip)
+        } label: {
+            Label(
+                isPlaying ? "Stop Audition" : "Audition Clip",
+                systemImage: isPlaying ? "stop.fill" : "play.fill"
+            )
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.accent, in: RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: - Drag Export Helper
 
     private func exportClipForDrag(_ clip: AbletonClip) -> NSItemProvider {
+        if !clip.isMidi {
+            if let url = resolvedSampleURL(for: clip) {
+                return NSItemProvider(contentsOf: url) ?? NSItemProvider()
+            }
+            return NSItemProvider()
+        }
+        guard !clip.notes.isEmpty else { return NSItemProvider() }
+
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("HQClips", isDirectory: true)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
 

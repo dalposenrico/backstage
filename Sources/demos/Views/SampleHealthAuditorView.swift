@@ -349,16 +349,7 @@ struct SampleHealthAuditorView: View {
     // MARK: - Helpers
 
     private func resolveFileURL(for sample: AbletonSampleRef) -> URL? {
-        if let abs = sample.absolutePath, FileManager.default.fileExists(atPath: abs) {
-            return URL(fileURLWithPath: abs)
-        }
-        if let rel = sample.relativePath {
-            let candidate = project.folderURL.appendingPathComponent(rel)
-            if FileManager.default.fileExists(atPath: candidate.path) {
-                return candidate
-            }
-        }
-        return nil
+        sample.resolvedURL(projectFolderURL: project.folderURL)
     }
 
 
