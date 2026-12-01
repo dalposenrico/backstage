@@ -24,3 +24,5 @@ AppIcon.iconset/
 Previous Builds/
 __pycache__/
 *.pyc
+.wrangler/
+node_modules/
