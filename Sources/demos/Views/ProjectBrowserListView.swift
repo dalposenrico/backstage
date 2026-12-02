@@ -531,7 +531,7 @@ struct ProjectBrowserListView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if viewStyle == "list" {
                 GeometryReader { proxy in
-                    let minTableWidth: CGFloat = 1005
+                    let minTableWidth: CGFloat = 1240
                     let tableWidth = max(proxy.size.width, minTableWidth)
                     let compact = proxy.size.width < 1040
 
@@ -951,6 +951,10 @@ private struct ProjectListHeader: View {
                 .frame(width: compact ? 95 : 120, alignment: .leading)
 
             sortHeader("Name", order: .name, alignment: .leading)
+                .frame(minWidth: 190, maxWidth: .infinity, alignment: .leading)
+
+            Text("Genres")
+                .frame(width: compact ? 150 : 190, alignment: .leading)
 
             Text("Key")
                 .frame(width: 80, alignment: .leading)
@@ -975,11 +979,11 @@ private struct ProjectListHeader: View {
             Text("Content")
                 .frame(width: compact ? 120 : 145, alignment: .leading)
 
-            Spacer().frame(width: 56)
+            Spacer().frame(width: 76)
         }
         .font(.system(size: 9.5, weight: .semibold))
         .foregroundColor(.tertiaryText)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .frame(height: 28)
         .background(Color.sidebarBg.opacity(0.35))
         .overlay(alignment: .bottom) { Divider().background(Color.divider) }
@@ -1057,7 +1061,7 @@ private struct BrowserProjectRow: View {
             }
             .frame(width: compact ? 95 : 120, alignment: .leading)
 
-            // 2. Name column (bold white project name + genre pills)
+            // 2. Name column (clean project name + optional LIVE badge)
             HStack(spacing: 6) {
                 if let sourceURL = collectionColors.resolvedColorSourceURL(for: project.folderURL),
                    let category = collectionColors.exactColor(for: sourceURL) {
@@ -1079,24 +1083,36 @@ private struct BrowserProjectRow: View {
                         .padding(.vertical, 2)
                         .background(Color.accent.opacity(0.14), in: Capsule())
                 }
+            }
+            .frame(minWidth: 190, maxWidth: .infinity, alignment: .leading)
 
-                let rowGenres = metadataStore.genres(for: project)
-                if !rowGenres.isEmpty {
-                    ForEach(rowGenres.prefix(3), id: \.self) { genre in
+            // 3. Genres column (dedicated column so pills never truncate the project name)
+            let rowGenres = metadataStore.genres(for: project)
+            HStack(spacing: 4) {
+                if rowGenres.isEmpty {
+                    Text("—")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.tertiaryText)
+                } else {
+                    ForEach(rowGenres.prefix(2), id: \.self) { genre in
                         ProjectGenrePill(
                             genre: genre,
                             compact: true,
                             onTap: { store.toggleGenreFilter(genre) }
                         )
+                        .fixedSize(horizontal: true, vertical: false)
                     }
-                    if rowGenres.count > 3 {
-                        Text("+\(rowGenres.count - 3)")
+                    if rowGenres.count > 2 {
+                        Text("+\(rowGenres.count - 2)")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundColor(.tertiaryText)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }
-            .frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
+            .frame(width: compact ? 150 : 190, alignment: .leading)
+            .clipped()
+            .help(rowGenres.isEmpty ? "No genres assigned" : rowGenres.joined(separator: ", "))
 
             // 3. Key column (e.g. E minor, F# major, C major *)
             let effectiveKey = metadataStore.metadata(for: project).musicalKey ?? project.displayKey
