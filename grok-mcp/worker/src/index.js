@@ -296,7 +296,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "search_projects",
     description:
-      "Search synced music projects by name, folder, tags, plugins, notes, next move, BPM range, musical key, stage, favourite status, or edit date range.",
+      "Search synced music projects by name, folder, tags, plugins, notes, next move, BPM range, completion percentage range, musical key, stage, favourite status, or edit date range.",
     inputSchema: {
       type: "object",
       properties: {
@@ -314,6 +314,14 @@ const TOOL_DEFINITIONS = [
         },
         min_bpm: { type: "number", description: "Minimum BPM filter." },
         max_bpm: { type: "number", description: "Maximum BPM filter." },
+        min_completion: {
+          type: "integer",
+          description: "Minimum estimated completion percentage (0..100).",
+        },
+        max_completion: {
+          type: "integer",
+          description: "Maximum estimated completion percentage (0..100).",
+        },
         musical_key: { type: "string", description: "Case-insensitive substring match against musical key." },
         has_open_todos: { type: "boolean", description: "If true, only projects with open todos." },
         modified_after: {
@@ -335,7 +343,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "get_project_details",
     description:
-      "Get full synced details for a specific project (metadata, stage, nextMove, notes, todos, audio exports, Ableton versions, client info).",
+      "Get full synced details for a specific project (metadata, stage, completionPercent, nextMove, notes, todos, audio exports, Ableton versions, client info).",
     inputSchema: {
       type: "object",
       properties: {
@@ -385,7 +393,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "update_project",
     description:
-      "Update metadata, stage, notes, or favourite status on a project. Queued so the Mac app applies it on next sync without being overwritten. Returns the updated project.",
+      "Update metadata, stage, completion percentage, notes, or favourite status on a project. Queued so the Mac app applies it on next sync without being overwritten. Returns the updated project.",
     inputSchema: {
       type: "object",
       properties: {
@@ -397,6 +405,10 @@ const TOOL_DEFINITIONS = [
           type: "string",
           enum: STAGE_ORDER,
           description: "Project workflow stage.",
+        },
+        completionPercent: {
+          type: ["integer", "null"],
+          description: "Estimated completion percentage (0..100), or null to clear.",
         },
         nextMove: { type: "string", description: "Short concrete next action." },
         notes: { type: "string", description: "Full notes text for the project." },
@@ -597,6 +609,16 @@ async function executeTool(name, args, env) {
           }
           if (typeof args.max_bpm === "number" && (p.bpm ?? Infinity) > args.max_bpm) {
             return false;
+          }
+          if (typeof args.min_completion === "number") {
+            if (typeof p.completionPercent !== "number" || p.completionPercent < args.min_completion) {
+              return false;
+            }
+          }
+          if (typeof args.max_completion === "number") {
+            if (typeof p.completionPercent !== "number" || p.completionPercent > args.max_completion) {
+              return false;
+            }
           }
           if (modifiedAfter && (!p.latestModification || p.latestModification < modifiedAfter)) {
             return false;
@@ -885,6 +907,21 @@ function validateProjectUpdateFields(args) {
     fields.stage = args.stage;
   }
 
+  if (args.completionPercent !== undefined) {
+    if (args.completionPercent === null || args.completionPercent === "") {
+      fields.completionPercent = null;
+    } else if (
+      typeof args.completionPercent === "number" &&
+      Number.isInteger(args.completionPercent) &&
+      args.completionPercent >= 0 &&
+      args.completionPercent <= 100
+    ) {
+      fields.completionPercent = args.completionPercent;
+    } else {
+      throw new Error("Invalid completionPercent. Must be an integer from 0 to 100, or null.");
+    }
+  }
+
   if (args.nextMove !== undefined) {
     if (typeof args.nextMove !== "string") {
       throw new Error("'nextMove' must be a string.");
@@ -1011,6 +1048,7 @@ function applyMutationToSnapshot(snapshot, mutation) {
         }
         project.stage = fields.stage;
       }
+      if ("completionPercent" in fields) project.completionPercent = fields.completionPercent;
       if ("nextMove" in fields) project.nextMove = fields.nextMove;
       if ("notes" in fields) project.notes = fields.notes;
       if ("isFavourite" in fields) project.isFavourite = fields.isFavourite;
@@ -1207,6 +1245,7 @@ function compactProjectSummary(p) {
     relativePath: p.relativePath,
     stage: p.stage,
     stageChangedAt: p.stageChangedAt || null,
+    completionPercent: typeof p.completionPercent === "number" ? p.completionPercent : null,
     sparkRating: p.sparkRating || 0,
     rating: p.rating || null,
     priority: p.priority || null,

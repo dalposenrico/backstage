@@ -190,6 +190,8 @@ struct ProjectProgressSection: View {
             }
             .help("Completion stages are chosen by you; backups and work time do not advance them automatically")
 
+            DraggableCompletionControl(project: project)
+
             VStack(alignment: .leading, spacing: 5) {
                 Text("NEXT MOVE")
                     .font(.system(size: 9, weight: .semibold)).tracking(0.6)
@@ -296,6 +298,14 @@ struct CompactRunway: View {
                 Capsule()
                     .fill(stage.workflowIndex <= progress.stage.workflowIndex ? color(stage) : Color.divider)
                     .frame(width: 15, height: 4)
+            }
+            if let pct = progress.completionPercent {
+                Text("\(pct)%")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundColor(CompletionPercentStyle.color(for: pct))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(CompletionPercentStyle.color(for: pct).opacity(0.14), in: Capsule())
             }
             if progress.sparkRating > 0 {
                 HStack(spacing: 3) {

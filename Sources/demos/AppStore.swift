@@ -8,6 +8,7 @@ enum SortOrder: String, CaseIterable {
     case name = "Name"
     case dateAdded = "Date Added"
     case activity = "Activity"
+    case completion = "Completion"
     case bpm = "BPM"
     case work = "Estimated Work"
     case size = "Size"
@@ -419,6 +420,9 @@ class AppStore: ObservableObject {
             result = sortedOptional(base, value: { $0.creationDate })
         case .activity:
             result = sortedOptional(base, value: { $0.activity.backupCount > 0 ? $0.activity.activityPercent : nil })
+        case .completion:
+            let progressStore = ProjectProgressStore.shared
+            result = sortedOptional(base, value: { progressStore?.progress(for: $0).completionPercent })
         case .bpm:
             result = sortedOptional(base, value: { $0.bpm })
         case .work:

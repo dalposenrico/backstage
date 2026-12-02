@@ -79,6 +79,8 @@ struct ProjectDetailsPanel: View {
                             .font(.system(size: 11))
                             .foregroundColor(.secondaryText)
 
+                            DraggableCompletionControl(project: project, title: "COMPLETION", compactHeader: true)
+
                             if let phase = metadata.productionPhase {
                                 let isClient = metadata.projectKind == .client
                                 HStack {

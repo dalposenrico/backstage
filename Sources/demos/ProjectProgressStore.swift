@@ -35,6 +35,11 @@ struct ProjectProgress: Codable {
     var sparkRating = 0
     var isFocused = false
     var stageChangedAt = Date()
+    var completionPercent: Int? = nil
+
+    static func clampedCompletionPercent(_ value: Int) -> Int {
+        max(0, min(100, value))
+    }
 }
 
 enum ProjectDirection {
@@ -117,17 +122,26 @@ enum ProjectDirection {
 
 @MainActor
 final class ProjectProgressStore: ObservableObject {
+    static weak var shared: ProjectProgressStore?
     @Published private var values: [String: ProjectProgress] = [:]
     private let fileURL: URL
 
-    init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let directory = support.appendingPathComponent("Backstage", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        fileURL = directory.appendingPathComponent("project-progress.json")
-        if let data = try? Data(contentsOf: fileURL),
+    init(fileURL: URL? = nil, registerShared: Bool = true) {
+        if let fileURL {
+            try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            self.fileURL = fileURL
+        } else {
+            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            let directory = support.appendingPathComponent("Backstage", isDirectory: true)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            self.fileURL = directory.appendingPathComponent("project-progress.json")
+        }
+        if let data = try? Data(contentsOf: self.fileURL),
            let saved = try? JSONDecoder().decode([String: ProjectProgress].self, from: data) {
             values = saved
+        }
+        if registerShared {
+            Self.shared = self
         }
     }
 
@@ -158,6 +172,11 @@ final class ProjectProgressStore: ObservableObject {
         update(project) { $0.sparkRating = max(0, min(5, rating)) }
     }
 
+    func setCompletionPercent(_ percent: Int?, for project: Project) {
+        let normalized = percent.map(ProjectProgress.clampedCompletionPercent)
+        update(project) { $0.completionPercent = normalized }
+    }
+
     func migratePath(from oldPath: String, to newPath: String) {
         guard let value = values.removeValue(forKey: oldPath) else { return }
         values[newPath] = value
@@ -172,6 +191,9 @@ final class ProjectProgressStore: ObservableObject {
     }
 
     private func save() {
+        if Self.shared === self {
+            AppStore.shared?.invalidateFilteredProjectsCache()
+        }
         guard let data = try? JSONEncoder().encode(values) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }

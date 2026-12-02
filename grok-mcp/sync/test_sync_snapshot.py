@@ -96,6 +96,7 @@ class SyncSnapshotTests(unittest.TestCase):
                         project_dir: {
                             "stage": 4,
                             "stageChangedAt": apple_ts,
+                            "completionPercent": 78,
                             "nextMove": "Check sub bass in mono",
                             "sparkRating": 5,
                         }
@@ -161,6 +162,7 @@ class SyncSnapshotTests(unittest.TestCase):
             self.assertTrue(proj["isFavourite"])
             self.assertEqual(proj["stage"], "Mix")
             self.assertEqual(proj["stageChangedAt"], "2026-12-01T12:00:00Z")
+            self.assertEqual(proj["completionPercent"], 78)
             self.assertEqual(proj["creationDate"], "2026-11-30T12:00:00Z")
             self.assertEqual(proj["activity"]["backupCount"], 14)
             self.assertEqual(proj["activity"]["sessionCount"], 5)
@@ -214,6 +216,7 @@ class SyncSnapshotTests(unittest.TestCase):
                     "relativePath": "2026/Solar Drift",
                     "fields": {
                         "stage": "Master",
+                        "completionPercent": 92,
                         "nextMove": "Check loudness",
                         "notes": "Mastered at -14 LUFS",
                         "isFavourite": True,
@@ -265,6 +268,7 @@ class SyncSnapshotTests(unittest.TestCase):
             rebuilt = ss.build_snapshot(data_dir, detect_session=False)
             proj = rebuilt["projects"][0]
             self.assertEqual(proj["stage"], "Master")
+            self.assertEqual(proj["completionPercent"], 92)
             self.assertEqual(proj["nextMove"], "Check loudness")
             self.assertEqual(proj["notes"], "Mastered at -14 LUFS")
             self.assertTrue(proj["isFavourite"])
@@ -281,6 +285,21 @@ class SyncSnapshotTests(unittest.TestCase):
             self.assertEqual(len(focus), 1)
             self.assertEqual(focus[0]["projectName"], "Solar Drift")
             self.assertTrue(focus[0]["isCompleted"])
+
+            # Verify clearing completionPercent via None removes it cleanly
+            clear_mut = [
+                {
+                    "id": "m6",
+                    "timestamp": "2026-12-01T18:25:00Z",
+                    "tool": "update_project",
+                    "projectName": "Solar Drift",
+                    "relativePath": "2026/Solar Drift",
+                    "fields": {"completionPercent": None},
+                }
+            ]
+            self.assertEqual(ss.apply_mutations_to_disk(data_dir, clear_mut), ["m6"])
+            cleared = ss.build_snapshot(data_dir, detect_session=False)
+            self.assertIsNone(cleared["projects"][0]["completionPercent"])
 
 
 if __name__ == "__main__":

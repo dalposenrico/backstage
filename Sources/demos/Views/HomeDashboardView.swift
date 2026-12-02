@@ -1902,6 +1902,15 @@ private struct FocusPersonalCard: View {
                                 .padding(.vertical, 2)
                                 .background(Color(hex: "8759E8").opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
 
+                            if let pct = progress.completionPercent {
+                                Text("\(pct)%")
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .foregroundColor(CompletionPercentStyle.color(for: pct))
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 2)
+                                    .background(CompletionPercentStyle.color(for: pct).opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+                            }
+
                             if let bpm = project.bpmLabel {
                                 Text("\(bpm) BPM")
                                     .font(.system(size: 9, weight: .medium))
@@ -2004,7 +2013,10 @@ private struct FocusPersonalCard: View {
                     // 1. Stage Stepper Selector
                     stageSelectorRow
 
-                    // 2. Next Move Editor
+                    // 2. Draggable Completion Estimate
+                    DraggableCompletionControl(project: project, title: "COMPLETION ESTIMATE", compactHeader: true)
+
+                    // 3. Next Move Editor
                     nextMoveEditor
 
                     // 3. To-dos Checklist

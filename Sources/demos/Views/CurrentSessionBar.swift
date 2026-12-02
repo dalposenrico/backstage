@@ -132,6 +132,7 @@ struct CurrentSessionBar: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
                 stageMenu
+                CompactDraggableCompletionBar(project: project, width: 58, height: 18)
                 if let bpm = project.bpmLabel { sessionBadge("\(bpm) BPM", icon: "metronome") }
                 excitementMenu
             }
@@ -370,6 +371,7 @@ struct CurrentSessionBar: View {
 
     private var compactSummary: String {
         let tasks = openTodos.isEmpty ? "No open tasks" : "\(openTodos.count) open tasks"
-        return "\(project.newestAbletonVersion?.displayName ?? "No Ableton set") · \(tasks)"
+        let pctPrefix = progress.completionPercent.map { "\($0)% · " } ?? ""
+        return "\(pctPrefix)\(project.newestAbletonVersion?.displayName ?? "No Ableton set") · \(tasks)"
     }
 }

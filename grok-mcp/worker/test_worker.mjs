@@ -46,6 +46,7 @@ const SAMPLE_SNAPSHOT = {
       relativePath: "2026/Solar Drift",
       isFavourite: true,
       stage: "Mix",
+      completionPercent: 75,
       sparkRating: 5,
       nextMove: "Automate sub bass transition",
       rating: "A",
@@ -200,6 +201,8 @@ test("syncs snapshot and serves MCP initialize, tools/list, and tools/call", asy
             favourite_only: true,
             min_bpm: 120,
             max_bpm: 126,
+            min_completion: 70,
+            max_completion: 80,
             modified_after: "2026-12-01",
           },
         },
@@ -210,6 +213,7 @@ test("syncs snapshot and serves MCP initialize, tools/list, and tools/call", asy
   const searchPayload = JSON.parse((await searchRes.json()).result.content[0].text);
   assert.equal(searchPayload.totalMatches, 1);
   assert.equal(searchPayload.projects[0].name, "Solar Drift");
+  assert.equal(searchPayload.projects[0].completionPercent, 75);
   assert.equal(searchPayload.projects[0].latestExport.name, "Solar Drift v3.wav");
   assert.equal(searchPayload.projects[0].activity.backupCount, 12);
 
@@ -265,6 +269,26 @@ test("write tools validate inputs, queue pending edits, log writes, and preserve
   assert.equal(badStageJson.result.isError, true);
   assert.match(badStageJson.result.content[0].text, /Invalid stage/);
 
+  // Invalid completionPercent rejected cleanly
+  const badPctRes = await worker.fetch(
+    makeRequest("/mcp", {
+      token: env.MCP_TOKEN,
+      body: {
+        jsonrpc: "2.0",
+        id: 101,
+        method: "tools/call",
+        params: {
+          name: "update_project",
+          arguments: { project: "Solar Drift", completionPercent: 105 },
+        },
+      },
+    }),
+    env
+  );
+  const badPctJson = await badPctRes.json();
+  assert.equal(badPctJson.result.isError, true);
+  assert.match(badPctJson.result.content[0].text, /Invalid completionPercent/);
+
   // Valid update_project
   const updateRes = await worker.fetch(
     makeRequest("/mcp", {
@@ -278,6 +302,7 @@ test("write tools validate inputs, queue pending edits, log writes, and preserve
           arguments: {
             project: "Solar Drift",
             stage: "Master",
+            completionPercent: 90,
             nextMove: "Check -14 LUFS",
             notes: "Updated from Grok",
             isFavourite: false,
@@ -296,6 +321,7 @@ test("write tools validate inputs, queue pending edits, log writes, and preserve
   const updatePayload = JSON.parse((await updateRes.json()).result.content[0].text);
   assert.equal(updatePayload.ok, true);
   assert.equal(updatePayload.project.stage, "Master");
+  assert.equal(updatePayload.project.completionPercent, 90);
   assert.equal(updatePayload.project.rating, "S");
   assert.equal(updatePayload.project.priority, "P2");
   assert.equal(updatePayload.project.targetDeadline, "2026-12-15T12:00:00Z");

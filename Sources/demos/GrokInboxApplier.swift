@@ -188,6 +188,7 @@ final class GrokInboxApplier {
         if let nextMove = fields["nextMove"] as? String {
             progressStore?.setNextMove(nextMove, for: project)
         }
+        Self.applyCompletionPercent(from: fields, to: project, progressStore: progressStore)
         if let notes = fields["notes"] as? String {
             notesStore?.setNote(notes, for: project)
         }
@@ -243,6 +244,21 @@ final class GrokInboxApplier {
             } else if let key = fields["musicalKey"] as? String {
                 metadataStore?.setMusicalKey(key, for: project)
             }
+        }
+    }
+
+    static func applyCompletionPercent(
+        from fields: [String: Any],
+        to project: Project,
+        progressStore: ProjectProgressStore?
+    ) {
+        guard fields.keys.contains("completionPercent") else { return }
+        if fields["completionPercent"] is NSNull {
+            progressStore?.setCompletionPercent(nil, for: project)
+        } else if let raw = fields["completionPercent"],
+                  !(raw is Bool),
+                  let pct = raw as? Int {
+            progressStore?.setCompletionPercent(pct, for: project)
         }
     }
 

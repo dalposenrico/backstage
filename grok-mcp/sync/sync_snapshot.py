@@ -57,6 +57,14 @@ STAGE_TITLES = {
 STAGE_BY_TITLE = {title: code for code, title in STAGE_TITLES.items()}
 
 
+def normalize_completion_percent(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    return max(0, min(100, int(value)))
+
+
 def iso_to_swift_date(value: Any) -> float | None:
     if isinstance(value, (int, float)):
         return float(value)
@@ -490,6 +498,7 @@ def build_snapshot(
                 "isFavourite": bool(folder_path and folder_path in favorites_set),
                 "stage": stage_title,
                 "stageChangedAt": parse_swift_date(progress.get("stageChangedAt")) if isinstance(progress, dict) else None,
+                "completionPercent": normalize_completion_percent(progress.get("completionPercent")) if isinstance(progress, dict) else None,
                 "sparkRating": progress.get("sparkRating", 0) if isinstance(progress, dict) else 0,
                 "nextMove": (progress.get("nextMove") or "").strip() if isinstance(progress, dict) else "",
                 "rating": meta.get("rating") if isinstance(meta, dict) else None,
@@ -763,7 +772,7 @@ def apply_mutations_to_disk(data_dir: Path, mutations: list[dict[str, Any]]) -> 
                 applied_ids.append(mut_id)
                 continue
 
-            if "stage" in fields or "nextMove" in fields:
+            if "stage" in fields or "nextMove" in fields or "completionPercent" in fields:
                 entry = progress_map.get(proj_path)
                 if not isinstance(entry, dict):
                     entry = {"stage": 1, "nextMove": "", "sparkRating": 0, "isFocused": False, "stageChangedAt": iso_to_swift_date(mut.get("timestamp")) or 0}
@@ -774,6 +783,13 @@ def apply_mutations_to_disk(data_dir: Path, mutations: list[dict[str, Any]]) -> 
                     entry["stage"] = new_stage
                 if "nextMove" in fields and isinstance(fields["nextMove"], str):
                     entry["nextMove"] = fields["nextMove"].strip()
+                if "completionPercent" in fields:
+                    if fields["completionPercent"] is None:
+                        entry.pop("completionPercent", None)
+                    else:
+                        pct = normalize_completion_percent(fields["completionPercent"])
+                        if pct is not None:
+                            entry["completionPercent"] = pct
                 progress_map[proj_path] = entry
                 dirty.add("progress")
 

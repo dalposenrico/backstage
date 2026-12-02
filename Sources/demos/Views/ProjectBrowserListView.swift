@@ -531,7 +531,7 @@ struct ProjectBrowserListView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if viewStyle == "list" {
                 GeometryReader { proxy in
-                    let minTableWidth: CGFloat = 920
+                    let minTableWidth: CGFloat = 1005
                     let tableWidth = max(proxy.size.width, minTableWidth)
                     let compact = proxy.size.width < 1040
 
@@ -769,9 +769,16 @@ private struct PickupProjectCard: View {
                             .font(.system(size: 9))
                             .foregroundColor(.secondaryText)
                             .lineLimit(1)
-                        Text(progress.stage.title)
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundColor(progress.stage.companionColor)
+                        HStack(spacing: 5) {
+                            Text(progress.stage.title)
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundColor(progress.stage.companionColor)
+                            if let pct = progress.completionPercent {
+                                Text("· \(pct)%")
+                                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                    .foregroundColor(CompletionPercentStyle.color(for: pct))
+                            }
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -867,13 +874,14 @@ private struct ProjectGalleryView: View {
                             Button("Open in Finder") { NSWorkspace.shared.open(project.folderURL) }
                         }
 
-                        HStack(alignment: .top) {
+                        HStack(alignment: .top, spacing: 8) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(project.name).font(.system(size: 14, weight: .semibold)).lineLimit(2)
                                 Text(project.folderURL.deletingLastPathComponent().lastPathComponent)
                                     .font(.system(size: 11)).foregroundColor(.secondaryText).lineLimit(1)
                             }
                             Spacer()
+                            CompactDraggableCompletionBar(project: project, width: 54, height: 18)
                             Menu {
                                 Button("Check Versions (A/B)…") {
                                     store.selectedProject = project
@@ -956,6 +964,8 @@ private struct ProjectListHeader: View {
 
             Text("v")
                 .frame(width: 46, alignment: .center)
+
+            sortHeader("Done", order: .completion, width: 72, alignment: .leading)
 
             sortHeader("Cloud", order: .size, width: compact ? 88 : 105, alignment: .leading)
 
@@ -1117,7 +1127,11 @@ private struct BrowserProjectRow: View {
             ProjectBadgeView(project: project)
                 .frame(width: 46, alignment: .center)
 
-            // 8. Cloud / Storage column: Cloud 2.4 GB, Dropbox, Local
+            // 8. Done column: draggable completion percentage estimate
+            CompactDraggableCompletionBar(project: project, width: 64, height: 18)
+                .frame(width: 72, alignment: .leading)
+
+            // 9. Cloud / Storage column: Cloud 2.4 GB, Dropbox, Local
             ProjectStorageBadgeView(project: project)
                 .frame(width: compact ? 88 : 105, alignment: .leading)
 

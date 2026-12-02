@@ -42,6 +42,8 @@ struct ExportCheckpointView: View {
                 .pickerStyle(.segmented)
             }
 
+            DraggableCompletionControl(project: project, title: "COMPLETION ESTIMATE", compactHeader: true)
+
             VStack(alignment: .leading, spacing: 8) {
                 checkpointLabel("SPARK")
                 HStack(spacing: 10) {
