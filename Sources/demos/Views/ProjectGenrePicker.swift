@@ -170,6 +170,130 @@ struct ProjectGenreEditorView: View {
     }
 }
 
+struct BrowserRowGenresCell: View {
+    let project: Project
+    var maxVisible: Int = 2
+    var isRowHovered: Bool = false
+    var showWhenEmpty: Bool = true
+    var onFilterGenre: ((String) -> Void)? = nil
+
+    @EnvironmentObject private var metadataStore: ProjectMetadataStore
+    @State private var showPopover = false
+    @State private var isHovered = false
+
+    private var genres: [String] {
+        metadataStore.genres(for: project)
+    }
+
+    private var showAddAffordance: Bool {
+        isHovered || isRowHovered || showPopover
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if genres.isEmpty {
+                if showWhenEmpty {
+                    Button {
+                        showPopover = true
+                    } label: {
+                        HStack(spacing: 3) {
+                            if showAddAffordance {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text("Genre")
+                                    .font(.system(size: 9.5, weight: .medium))
+                            } else {
+                                Text("—")
+                                    .font(.system(size: 11, design: .monospaced))
+                            }
+                        }
+                        .foregroundColor(showAddAffordance ? .secondaryText : .tertiaryText)
+                        .padding(.horizontal, showAddAffordance ? 6 : 0)
+                        .padding(.vertical, showAddAffordance ? 2 : 0)
+                        .background(
+                            Capsule().fill(showAddAffordance ? Color.white.opacity(0.06) : Color.clear)
+                        )
+                        .overlay(
+                            Capsule().stroke(showAddAffordance ? Color.subtleBorder : Color.clear, lineWidth: 0.6)
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } else {
+                ForEach(genres.prefix(maxVisible), id: \.self) { genre in
+                    ProjectGenrePill(
+                        genre: genre,
+                        compact: true,
+                        onTap: {
+                            if let onFilterGenre, NSEvent.modifierFlags.contains(.option) {
+                                onFilterGenre(genre)
+                            } else {
+                                showPopover = true
+                            }
+                        }
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+
+                if genres.count > maxVisible {
+                    Button {
+                        showPopover = true
+                    } label: {
+                        Text("+\(genres.count - maxVisible)")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(.tertiaryText)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    showPopover = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundColor(.secondaryText)
+                        .frame(width: 16, height: 16)
+                        .background(Color.white.opacity(0.06), in: Circle())
+                        .opacity(showAddAffordance ? 1 : 0)
+                }
+                .buttonStyle(.plain)
+                .allowsHitTesting(showAddAffordance)
+
+                Button {
+                    showPopover = true
+                } label: {
+                    Color.clear
+                        .frame(maxWidth: .infinity, minHeight: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .popover(isPresented: $showPopover, arrowEdge: .bottom) {
+            ProjectGenrePopoverContent(project: project)
+                .environmentObject(metadataStore)
+        }
+        .help(helpText)
+    }
+
+    private var helpText: String {
+        if genres.isEmpty {
+            return "Click to add genres"
+        }
+        let joined = genres.joined(separator: ", ")
+        return onFilterGenre == nil
+            ? "\(joined) — click to edit genres"
+            : "\(joined) — click to edit genres (⌥-click a tag to filter)"
+    }
+}
+
 struct ProjectGenrePopoverContent: View {
     let project: Project
     @EnvironmentObject private var metadataStore: ProjectMetadataStore

@@ -909,16 +909,12 @@ private struct ProjectGalleryView: View {
 
                         let cardGenres = metadataStore.genres(for: project)
                         if !cardGenres.isEmpty {
-                            HStack(spacing: 4) {
-                                ForEach(cardGenres.prefix(3), id: \.self) { genre in
-                                    ProjectGenrePill(genre: genre, compact: true)
-                                }
-                                if cardGenres.count > 3 {
-                                    Text("+\(cardGenres.count - 3)")
-                                        .font(.system(size: 9, weight: .semibold))
-                                        .foregroundColor(.tertiaryText)
-                                }
-                            }
+                            BrowserRowGenresCell(
+                                project: project,
+                                maxVisible: 3,
+                                isRowHovered: true,
+                                showWhenEmpty: false
+                            )
                         }
 
                         if let metadata = artworkStore.metadata(for: project), let creator = metadata.creator {
@@ -1086,33 +1082,16 @@ private struct BrowserProjectRow: View {
             }
             .frame(minWidth: 190, maxWidth: .infinity, alignment: .leading)
 
-            // 3. Genres column (dedicated column so pills never truncate the project name)
-            let rowGenres = metadataStore.genres(for: project)
-            HStack(spacing: 4) {
-                if rowGenres.isEmpty {
-                    Text("—")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(.tertiaryText)
-                } else {
-                    ForEach(rowGenres.prefix(2), id: \.self) { genre in
-                        ProjectGenrePill(
-                            genre: genre,
-                            compact: true,
-                            onTap: { store.toggleGenreFilter(genre) }
-                        )
-                        .fixedSize(horizontal: true, vertical: false)
-                    }
-                    if rowGenres.count > 2 {
-                        Text("+\(rowGenres.count - 2)")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(.tertiaryText)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                }
-            }
+            // 3. Genres column (editable inline via popover, dedicated so pills never truncate the project name)
+            BrowserRowGenresCell(
+                project: project,
+                maxVisible: 2,
+                isRowHovered: hovered,
+                showWhenEmpty: true,
+                onFilterGenre: { store.toggleGenreFilter($0) }
+            )
             .frame(width: compact ? 150 : 190, alignment: .leading)
             .clipped()
-            .help(rowGenres.isEmpty ? "No genres assigned" : rowGenres.joined(separator: ", "))
 
             // 3. Key column (e.g. E minor, F# major, C major *)
             let effectiveKey = metadataStore.metadata(for: project).musicalKey ?? project.displayKey
