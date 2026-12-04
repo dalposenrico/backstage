@@ -253,6 +253,9 @@ class SettingsStore: ObservableObject {
     @Published var isStandaloneQuickLauncherActive: Bool {
         didSet { defaults.set(isStandaloneQuickLauncherActive, forKey: "isStandaloneQuickLauncherActive") }
     }
+    @Published var isStandaloneQuickLauncherMinimized: Bool {
+        didSet { defaults.set(isStandaloneQuickLauncherMinimized, forKey: "isStandaloneQuickLauncherMinimized") }
+    }
     @Published var requestedSettingsTab: String? = nil
     private var storedIsMenuBarExtraEnabled: Bool
 
@@ -362,6 +365,12 @@ class SettingsStore: ObservableObject {
             isStandaloneQuickLauncherActive = storedStandaloneLauncher
         } else {
             isStandaloneQuickLauncherActive = false
+        }
+
+        if let storedStandaloneMinimized = defaults.object(forKey: "isStandaloneQuickLauncherMinimized") as? Bool {
+            isStandaloneQuickLauncherMinimized = storedStandaloneMinimized
+        } else {
+            isStandaloneQuickLauncherMinimized = false
         }
 
         if let storedMenuBar = defaults.object(forKey: "isMenuBarExtraEnabled") as? Bool {

@@ -136,6 +136,11 @@ final class QuickLauncherStoreTests: XCTestCase {
         initial.isStandaloneQuickLauncherActive = true
         let reloaded = SettingsStore(defaults: defaults, refreshApps: false)
         XCTAssertTrue(reloaded.isStandaloneQuickLauncherActive)
+        XCTAssertFalse(reloaded.isStandaloneQuickLauncherMinimized)
+
+        reloaded.isStandaloneQuickLauncherMinimized = true
+        let reloadedMinimized = SettingsStore(defaults: defaults, refreshApps: false)
+        XCTAssertTrue(reloadedMinimized.isStandaloneQuickLauncherMinimized)
     }
 
     func testStandaloneFrameDefaultsAndClampsSavedOrigin() {
@@ -164,5 +169,37 @@ final class QuickLauncherStoreTests: XCTestCase {
             visibleFrame: visible
         )
         XCTAssertEqual(restored.origin, CGPoint(x: 320, y: 400))
+    }
+
+    func testResizedStandaloneFrameAnchorsTopAndSideEdge() {
+        let visible = NSRect(x: 0, y: 25, width: 1440, height: 875)
+
+        // Panel on right half anchors top-right when minimizing and expanding
+        let rightExpanded = NSRect(x: 1080, y: 500, width: 330, height: 240)
+        let rightMinimized = QuickLauncherPanelPresenter.resizedStandaloneFrame(
+            from: rightExpanded,
+            to: QuickLauncherPanelPresenter.minimizedSize,
+            visibleFrame: visible
+        )
+        XCTAssertEqual(rightMinimized.maxX, rightExpanded.maxX)
+        XCTAssertEqual(rightMinimized.maxY, rightExpanded.maxY)
+        XCTAssertEqual(rightMinimized.size, QuickLauncherPanelPresenter.minimizedSize)
+
+        let rightReexpanded = QuickLauncherPanelPresenter.resizedStandaloneFrame(
+            from: rightMinimized,
+            to: NSSize(width: 330, height: 240),
+            visibleFrame: visible
+        )
+        XCTAssertEqual(rightReexpanded, rightExpanded)
+
+        // Panel on left half anchors top-left when minimizing
+        let leftExpanded = NSRect(x: 40, y: 500, width: 330, height: 240)
+        let leftMinimized = QuickLauncherPanelPresenter.resizedStandaloneFrame(
+            from: leftExpanded,
+            to: QuickLauncherPanelPresenter.minimizedSize,
+            visibleFrame: visible
+        )
+        XCTAssertEqual(leftMinimized.minX, leftExpanded.minX)
+        XCTAssertEqual(leftMinimized.maxY, leftExpanded.maxY)
     }
 }

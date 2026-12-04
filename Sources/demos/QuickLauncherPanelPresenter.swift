@@ -10,6 +10,7 @@ final class QuickLauncherPanelPresenter: NSObject, NSWindowDelegate {
 
     static let shared = QuickLauncherPanelPresenter()
     nonisolated static let panelWidth: CGFloat = 330
+    nonisolated static let minimizedSize = NSSize(width: 148, height: 34)
 
     private static let originXKey = "standaloneQuickLauncherOriginX"
     private static let originYKey = "standaloneQuickLauncherOriginY"
@@ -18,6 +19,7 @@ final class QuickLauncherPanelPresenter: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private(set) var mode: PresentationMode?
     private var hostedIsStandalone: Bool = false
+    private var hostedIsMinimized: Bool = false
     private var openSettingsAction: (() -> Void)?
 
     private init(defaults: UserDefaults = .standard) {
@@ -68,6 +70,8 @@ final class QuickLauncherPanelPresenter: NSObject, NSWindowDelegate {
             frame: frame,
             launcherStore: launcherStore,
             isStandalone: false,
+            isMinimized: false,
+            onToggleMinimize: nil,
             onClose: {
                 launcherStore.isTrayOpen = false
             }
@@ -75,15 +79,17 @@ final class QuickLauncherPanelPresenter: NSObject, NSWindowDelegate {
     }
 
     func showStandalone(launcherStore: QuickLauncherStore, settings: SettingsStore) {
-        let panelWidth = Self.panelWidth
-        let panelHeight = launcherStore.trayHeight
+        let isMinimized = settings.isStandaloneQuickLauncherMinimized
+        let targetSize = isMinimized
+            ? Self.minimizedSize
+            : NSSize(width: Self.panelWidth, height: launcherStore.trayHeight)
 
         let savedOrigin = restoredStandaloneOrigin()
         let targetScreen = screenContaining(origin: savedOrigin) ?? NSScreen.main ?? NSScreen.screens.first
         let visible = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let frame = Self.standaloneFrame(
-            panelWidth: panelWidth,
-            panelHeight: panelHeight,
+            panelWidth: targetSize.width,
+            panelHeight: targetSize.height,
             savedOrigin: savedOrigin,
             visibleFrame: visible
         )
@@ -93,6 +99,51 @@ final class QuickLauncherPanelPresenter: NSObject, NSWindowDelegate {
             frame: frame,
             launcherStore: launcherStore,
             isStandalone: true,
+            isMinimized: isMinimized,
+            onToggleMinimize: { [weak self, weak launcherStore, weak settings] in
+                guard let self, let launcherStore, let settings else { return }
+                self.setStandaloneMinimized(
+                    !settings.isStandaloneQuickLauncherMinimized,
+                    launcherStore: launcherStore,
+                    settings: settings
+                )
+            },
+            onClose: { [weak self, weak settings] in
+                settings?.isStandaloneQuickLauncherActive = false
+                self?.hideStandalone()
+            }
+        )
+    }
+
+    func setStandaloneMinimized(_ minimized: Bool, launcherStore: QuickLauncherStore, settings: SettingsStore) {
+        settings.isStandaloneQuickLauncherMinimized = minimized
+        guard mode == .standalone, let existing = panel else { return }
+
+        let targetSize = minimized
+            ? Self.minimizedSize
+            : NSSize(width: Self.panelWidth, height: launcherStore.trayHeight)
+        let visible = (existing.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let newFrame = Self.resizedStandaloneFrame(
+            from: existing.frame,
+            to: targetSize,
+            visibleFrame: visible
+        )
+        saveStandaloneOrigin(newFrame.origin)
+
+        presentPanel(
+            frame: newFrame,
+            launcherStore: launcherStore,
+            isStandalone: true,
+            isMinimized: minimized,
+            onToggleMinimize: { [weak self, weak launcherStore, weak settings] in
+                guard let self, let launcherStore, let settings else { return }
+                self.setStandaloneMinimized(
+                    !settings.isStandaloneQuickLauncherMinimized,
+                    launcherStore: launcherStore,
+                    settings: settings
+                )
+            },
             onClose: { [weak self, weak settings] in
                 settings?.isStandaloneQuickLauncherActive = false
                 self?.hideStandalone()
@@ -124,6 +175,23 @@ final class QuickLauncherPanelPresenter: NSObject, NSWindowDelegate {
         return NSRect(x: x, y: y, width: panelWidth, height: panelHeight)
     }
 
+    static func resizedStandaloneFrame(
+        from currentFrame: NSRect,
+        to newSize: NSSize,
+        visibleFrame: NSRect
+    ) -> NSRect {
+        let margin: CGFloat = 8
+        let anchorRight = currentFrame.midX >= visibleFrame.midX
+        var x = anchorRight ? (currentFrame.maxX - newSize.width) : currentFrame.minX
+        var y = currentFrame.maxY - newSize.height
+
+        let maxX = max(visibleFrame.minX + margin, visibleFrame.maxX - newSize.width - margin)
+        let maxY = max(visibleFrame.minY + margin, visibleFrame.maxY - newSize.height - margin)
+        x = max(visibleFrame.minX + margin, min(x, maxX))
+        y = max(visibleFrame.minY + margin, min(y, maxY))
+        return NSRect(x: x, y: y, width: newSize.width, height: newSize.height)
+    }
+
     func hideHUDAnchored() {
         guard mode == .hudAnchored else { return }
         hidePanel()
@@ -142,17 +210,22 @@ final class QuickLauncherPanelPresenter: NSObject, NSWindowDelegate {
         frame: NSRect,
         launcherStore: QuickLauncherStore,
         isStandalone: Bool,
+        isMinimized: Bool,
+        onToggleMinimize: (() -> Void)?,
         onClose: @escaping () -> Void
     ) {
         if let existing = panel {
-            if hostedIsStandalone != isStandalone {
+            if hostedIsStandalone != isStandalone || hostedIsMinimized != isMinimized {
                 existing.contentView = makeHostingView(
                     frame: NSRect(origin: .zero, size: frame.size),
                     launcherStore: launcherStore,
                     isStandalone: isStandalone,
+                    isMinimized: isMinimized,
+                    onToggleMinimize: onToggleMinimize,
                     onClose: onClose
                 )
                 hostedIsStandalone = isStandalone
+                hostedIsMinimized = isMinimized
             }
             existing.title = isStandalone ? "Floating Shortcuts" : "Quick Launcher Panel"
             existing.setFrame(frame, display: true)
@@ -191,9 +264,12 @@ final class QuickLauncherPanelPresenter: NSObject, NSWindowDelegate {
             frame: NSRect(origin: .zero, size: frame.size),
             launcherStore: launcherStore,
             isStandalone: isStandalone,
+            isMinimized: isMinimized,
+            onToggleMinimize: onToggleMinimize,
             onClose: onClose
         )
         hostedIsStandalone = isStandalone
+        hostedIsMinimized = isMinimized
         newPanel.alphaValue = 0
         newPanel.orderFrontRegardless()
 
@@ -209,23 +285,31 @@ final class QuickLauncherPanelPresenter: NSObject, NSWindowDelegate {
         frame: NSRect,
         launcherStore: QuickLauncherStore,
         isStandalone: Bool,
+        isMinimized: Bool,
+        onToggleMinimize: (() -> Void)?,
         onClose: @escaping () -> Void
     ) -> NSHostingView<AnyView> {
         let closer = PluginCloserManager.shared ?? PluginCloserManager()
         let rootView = QuickLauncherTrayView(
             isStandalone: isStandalone,
+            isMinimized: isMinimized,
             onOpenSettings: { [weak self] in
                 SettingsStore.shared?.requestedSettingsTab = "Shortcuts"
                 NSApp.activate(ignoringOtherApps: true)
                 self?.openSettingsAction?()
             },
-            onClose: onClose
+            onToggleMinimize: onToggleMinimize,
+            onClose: onClose,
+            onDragEnded: { [weak self] window in
+                self?.handlePanelDragEnded(window)
+            }
         )
         .environmentObject(launcherStore)
         .environmentObject(closer)
 
         let hostingView = NSHostingView(rootView: AnyView(rootView))
         hostingView.frame = frame
+        hostingView.autoresizingMask = [.width, .height]
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         return hostingView
@@ -271,6 +355,7 @@ final class QuickLauncherPanelPresenter: NSObject, NSWindowDelegate {
 
     func updateSizeIfNeeded(launcherStore: QuickLauncherStore) {
         guard let panel = panel, mode != nil else { return }
+        if mode == .standalone && hostedIsMinimized { return }
         let newHeight = launcherStore.trayHeight
         let oldFrame = panel.frame
         guard abs(oldFrame.height - newHeight) > 0.5 else { return }
@@ -283,6 +368,21 @@ final class QuickLauncherPanelPresenter: NSObject, NSWindowDelegate {
         if mode == .standalone {
             saveStandaloneOrigin(newFrame.origin)
         }
+    }
+
+    private func handlePanelDragEnded(_ window: NSWindow) {
+        guard mode == .standalone, window === panel else { return }
+        let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        var frame = window.frame
+        let margin: CGFloat = 8
+        let maxX = max(visible.minX + margin, visible.maxX - frame.width - margin)
+        let maxY = max(visible.minY + margin, visible.maxY - frame.height - margin)
+        frame.origin.x = max(visible.minX + margin, min(frame.origin.x, maxX))
+        frame.origin.y = max(visible.minY + margin, min(frame.origin.y, maxY))
+        if frame.origin != window.frame.origin {
+            window.setFrameOrigin(frame.origin)
+        }
+        saveStandaloneOrigin(frame.origin)
     }
 
     func windowDidMove(_ notification: Notification) {

@@ -7,8 +7,11 @@ struct QuickLauncherTrayView: View {
     @Environment(\.openSettings) private var openSettings
 
     var isStandalone: Bool = false
+    var isMinimized: Bool = false
     var onOpenSettings: (() -> Void)? = nil
+    var onToggleMinimize: (() -> Void)? = nil
     var onClose: (() -> Void)? = nil
+    var onDragEnded: ((NSWindow) -> Void)? = nil
 
     private let columns = [
         GridItem(.flexible(), spacing: 6),
@@ -17,34 +20,111 @@ struct QuickLauncherTrayView: View {
     ]
 
     var body: some View {
-        VStack(spacing: 8) {
-            // Header bar
+        Group {
+            if isStandalone && isMinimized {
+                minimizedPillView
+            } else {
+                expandedTrayView
+            }
+        }
+        .onChange(of: launcherStore.items.count) {
+            if onClose != nil {
+                QuickLauncherPanelPresenter.shared.updateSizeIfNeeded(launcherStore: launcherStore)
+            }
+        }
+    }
+
+    private var minimizedPillView: some View {
+        ZStack {
+            Capsule()
+                .fill(Color(hex: "13161A").opacity(0.96))
+                .overlay(
+                    Capsule()
+                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                )
+
             HStack(spacing: 6) {
                 Image(systemName: "bolt.fill")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(Color.accentColor)
 
-                Text(isStandalone ? "SHORTCUTS" : "QUICK LAUNCHER")
-                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                Text("Shortcuts")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(hex: "F3F4F6"))
+
+                Text("\(launcherStore.items.count)")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color(hex: "D1D5DB"))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(Color(hex: "9CA3AF"))
+            }
+            .padding(.horizontal, 12)
+            .allowsHitTesting(false)
 
-                Spacer()
+            ShortcutsDragArea(
+                onDragEnded: onDragEnded,
+                onClick: onToggleMinimize
+            )
+        }
+        .frame(width: QuickLauncherPanelPresenter.minimizedSize.width, height: QuickLauncherPanelPresenter.minimizedSize.height)
+        .contextMenu {
+            Button("Expand Shortcuts") {
+                onToggleMinimize?()
+            }
+            Button("Customize Shortcuts…") {
+                openLauncherSettings()
+            }
+            Divider()
+            Button("Hide Floating Shortcuts") {
+                onClose?()
+            }
+        }
+        .help("Click to expand shortcuts • Drag to move")
+    }
 
-                if let message = launcherStore.lastTriggeredMessage {
-                    Text("Sent \(message)")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(Color.green)
-                        .transition(.opacity)
+    private var expandedTrayView: some View {
+        VStack(spacing: 8) {
+            // Header bar (draggable except on the action buttons)
+            HStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.accentColor)
+
+                    Text(isStandalone ? "SHORTCUTS" : "QUICK LAUNCHER")
+                        .font(.system(size: 10, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Color(hex: "9CA3AF"))
+
+                    Spacer(minLength: 4)
+
+                    if let message = launcherStore.lastTriggeredMessage {
+                        Text("Sent \(message)")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(Color.green)
+                            .transition(.opacity)
+                    }
+                }
+                .allowsHitTesting(false)
+
+                if isStandalone, let onToggleMinimize {
+                    Button {
+                        onToggleMinimize()
+                    } label: {
+                        Image(systemName: "minus.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(hex: "9CA3AF"))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Minimize floating shortcuts")
                 }
 
                 Button {
-                    if let onOpenSettings {
-                        onOpenSettings()
-                    } else {
-                        SettingsStore.shared?.requestedSettingsTab = "Shortcuts"
-                        NSApp.activate(ignoringOtherApps: true)
-                        openSettings()
-                    }
+                    openLauncherSettings()
                 } label: {
                     Image(systemName: "gearshape")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -74,13 +154,7 @@ struct QuickLauncherTrayView: View {
             // Action buttons grid
             if launcherStore.items.isEmpty {
                 Button {
-                    if let onOpenSettings {
-                        onOpenSettings()
-                    } else {
-                        SettingsStore.shared?.requestedSettingsTab = "Shortcuts"
-                        NSApp.activate(ignoringOtherApps: true)
-                        openSettings()
-                    }
+                    openLauncherSettings()
                 } label: {
                     Text("No shortcuts yet — Add in Settings")
                         .font(.system(size: 10.5, weight: .medium))
@@ -102,19 +176,46 @@ struct QuickLauncherTrayView: View {
             closePluginsButton
         }
         .padding(10)
-        .onChange(of: launcherStore.items.count) {
-            if onClose != nil {
-                QuickLauncherPanelPresenter.shared.updateSizeIfNeeded(launcherStore: launcherStore)
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color(hex: "13161A").opacity(0.96))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.4), radius: 10, x: 0, y: 5)
+
+                if onClose != nil {
+                    ShortcutsDragArea(onDragEnded: onDragEnded)
+                }
             }
         }
-        .background {
-            RoundedRectangle(cornerRadius: 14)
-                .fill(Color(hex: "13161A").opacity(0.96))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                )
-                .shadow(color: Color.black.opacity(0.4), radius: 10, x: 0, y: 5)
+        .contextMenu {
+            if isStandalone, let onToggleMinimize {
+                Button("Minimize Shortcuts") {
+                    onToggleMinimize()
+                }
+            }
+            Button("Customize Shortcuts…") {
+                openLauncherSettings()
+            }
+            if let onClose {
+                Divider()
+                Button(isStandalone ? "Hide Floating Shortcuts" : "Close Launcher Tray") {
+                    onClose()
+                }
+            }
+        }
+    }
+
+    private func openLauncherSettings() {
+        if let onOpenSettings {
+            onOpenSettings()
+        } else {
+            SettingsStore.shared?.requestedSettingsTab = "Shortcuts"
+            NSApp.activate(ignoringOtherApps: true)
+            openSettings()
         }
     }
 
@@ -221,5 +322,70 @@ struct QuickLauncherTrayView: View {
         }
         .buttonStyle(.plain)
         .help("Close all open plugin windows in Ableton Live (\(pluginCloser.shortcutDisplayString))")
+    }
+}
+
+private struct ShortcutsDragArea: NSViewRepresentable {
+    var onDragEnded: ((NSWindow) -> Void)? = nil
+    var onClick: (() -> Void)? = nil
+
+    func makeNSView(context: Context) -> ShortcutsDragNSView {
+        let view = ShortcutsDragNSView()
+        view.onDragEnded = onDragEnded
+        view.onClick = onClick
+        return view
+    }
+
+    func updateNSView(_ nsView: ShortcutsDragNSView, context: Context) {
+        nsView.onDragEnded = onDragEnded
+        nsView.onClick = onClick
+    }
+}
+
+private final class ShortcutsDragNSView: NSView {
+    var onDragEnded: ((NSWindow) -> Void)?
+    var onClick: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window = self.window else { return }
+
+        let initialMouseScreenLocation = NSEvent.mouseLocation
+        let initialWindowOrigin = window.frame.origin
+        var hasMoved = false
+        let dragThreshold: CGFloat = 3.0
+
+        while true {
+            guard let nextEvent = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else {
+                break
+            }
+
+            if nextEvent.type == .leftMouseDragged {
+                let currentMouseScreenLocation = NSEvent.mouseLocation
+                let dx = currentMouseScreenLocation.x - initialMouseScreenLocation.x
+                let dy = currentMouseScreenLocation.y - initialMouseScreenLocation.y
+
+                if !hasMoved && hypot(dx, dy) >= dragThreshold {
+                    hasMoved = true
+                }
+
+                if hasMoved {
+                    window.setFrameOrigin(NSPoint(
+                        x: initialWindowOrigin.x + dx,
+                        y: initialWindowOrigin.y + dy
+                    ))
+                }
+            } else if nextEvent.type == .leftMouseUp {
+                if hasMoved {
+                    onDragEnded?(window)
+                } else {
+                    onClick?()
+                }
+                break
+            }
+        }
+    }
+
+    override var mouseDownCanMoveWindow: Bool {
+        return false
     }
 }

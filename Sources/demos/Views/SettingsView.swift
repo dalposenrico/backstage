@@ -694,12 +694,25 @@ struct SettingsView: View {
 
             // Floating Shortcuts & Quick Plugin Launcher
             Section {
-                Toggle("Show standalone floating shortcuts panel", isOn: Binding(
-                    get: { settings.isStandaloneQuickLauncherActive },
-                    set: { setStandaloneShortcutsActive($0) }
-                ))
+                HStack {
+                    Toggle("Show standalone floating shortcuts panel", isOn: Binding(
+                        get: { settings.isStandaloneQuickLauncherActive },
+                        set: { setStandaloneShortcutsActive($0) }
+                    ))
+                    if settings.isStandaloneQuickLauncherActive {
+                        Spacer()
+                        Button(settings.isStandaloneQuickLauncherMinimized ? "Expand" : "Minimize") {
+                            QuickLauncherPanelPresenter.shared.setStandaloneMinimized(
+                                !settings.isStandaloneQuickLauncherMinimized,
+                                launcherStore: launcherStore,
+                                settings: settings
+                            )
+                        }
+                        .controlSize(.small)
+                    }
+                }
 
-                Text("Show these shortcut buttons in their own floating window on screen—separate from the main Floating HUD—or pop them out from the HUD's bolt icon.")
+                Text("Show these shortcut buttons in their own draggable, minimizable floating window on screen—separate from the main Floating HUD—or pop them out from the HUD's bolt icon.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
