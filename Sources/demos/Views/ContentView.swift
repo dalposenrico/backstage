@@ -145,9 +145,19 @@ struct ContentView: View {
                     collapsed: settings.isFloatingWidgetCollapsed
                 )
             } else {
-                QuickLauncherPanelPresenter.shared.hide()
+                QuickLauncherPanelPresenter.shared.hideHUDAnchored()
                 WindowPresenter.hideFloatingWidget()
                 dismissWindow(id: "floating-widget")
+            }
+        }
+        .onChange(of: settings.isStandaloneQuickLauncherActive) { _, isActive in
+            if isActive {
+                QuickLauncherPanelPresenter.shared.showStandalone(
+                    launcherStore: quickLauncher,
+                    settings: settings
+                )
+            } else {
+                QuickLauncherPanelPresenter.shared.hideStandalone()
             }
         }
         .background {
@@ -174,6 +184,9 @@ struct ContentView: View {
                 openWindow: { openWindow(id: $0) },
                 openSettings: { openSettings() }
             )
+            QuickLauncherPanelPresenter.shared.registerOpenSettingsAction {
+                openSettings()
+            }
             GrokInboxApplier.shared.configure(
                 appStore: store,
                 progressStore: projectProgress,
@@ -189,6 +202,12 @@ struct ContentView: View {
                 if settings.isFloatingWidgetActive {
                     openWindow(id: "floating-widget")
                     WindowPresenter.showFloatingWidget(pinned: settings.isFloatingWidgetPinned, collapsed: settings.isFloatingWidgetCollapsed)
+                }
+                if settings.isStandaloneQuickLauncherActive {
+                    QuickLauncherPanelPresenter.shared.showStandalone(
+                        launcherStore: quickLauncher,
+                        settings: settings
+                    )
                 }
                 WindowPresenter.showMainWindow()
             }

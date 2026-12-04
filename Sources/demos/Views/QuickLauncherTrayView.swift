@@ -6,6 +6,10 @@ struct QuickLauncherTrayView: View {
     @EnvironmentObject private var pluginCloser: PluginCloserManager
     @Environment(\.openSettings) private var openSettings
 
+    var isStandalone: Bool = false
+    var onOpenSettings: (() -> Void)? = nil
+    var onClose: (() -> Void)? = nil
+
     private let columns = [
         GridItem(.flexible(), spacing: 6),
         GridItem(.flexible(), spacing: 6),
@@ -20,7 +24,7 @@ struct QuickLauncherTrayView: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Color.accentColor)
 
-                Text("QUICK LAUNCHER")
+                Text(isStandalone ? "SHORTCUTS" : "QUICK LAUNCHER")
                     .font(.system(size: 10, weight: .heavy, design: .rounded))
                     .foregroundStyle(Color(hex: "9CA3AF"))
 
@@ -34,18 +38,28 @@ struct QuickLauncherTrayView: View {
                 }
 
                 Button {
-                    openSettings()
+                    if let onOpenSettings {
+                        onOpenSettings()
+                    } else {
+                        SettingsStore.shared?.requestedSettingsTab = "Shortcuts"
+                        NSApp.activate(ignoringOtherApps: true)
+                        openSettings()
+                    }
                 } label: {
                     Image(systemName: "gearshape")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Color(hex: "9CA3AF"))
                 }
                 .buttonStyle(.plain)
-                .help("Configure launcher actions in Settings")
+                .help("Configure shortcuts in Settings")
 
                 Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                        launcherStore.isTrayOpen = false
+                    if let onClose {
+                        onClose()
+                    } else {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            launcherStore.isTrayOpen = false
+                        }
                     }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -53,14 +67,34 @@ struct QuickLauncherTrayView: View {
                         .foregroundStyle(Color(hex: "6B7280"))
                 }
                 .buttonStyle(.plain)
-                .help("Close launcher tray")
+                .help(isStandalone ? "Hide floating shortcuts" : "Close launcher tray")
             }
             .padding(.horizontal, 4)
 
             // Action buttons grid
-            LazyVGrid(columns: columns, spacing: 6) {
-                ForEach(launcherStore.items) { item in
-                    launcherButton(for: item)
+            if launcherStore.items.isEmpty {
+                Button {
+                    if let onOpenSettings {
+                        onOpenSettings()
+                    } else {
+                        SettingsStore.shared?.requestedSettingsTab = "Shortcuts"
+                        NSApp.activate(ignoringOtherApps: true)
+                        openSettings()
+                    }
+                } label: {
+                    Text("No shortcuts yet — Add in Settings")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color(hex: "9CA3AF"))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+            } else {
+                LazyVGrid(columns: columns, spacing: 6) {
+                    ForEach(launcherStore.items) { item in
+                        launcherButton(for: item)
+                    }
                 }
             }
 
@@ -68,6 +102,11 @@ struct QuickLauncherTrayView: View {
             closePluginsButton
         }
         .padding(10)
+        .onChange(of: launcherStore.items.count) {
+            if onClose != nil {
+                QuickLauncherPanelPresenter.shared.updateSizeIfNeeded(launcherStore: launcherStore)
+            }
+        }
         .background {
             RoundedRectangle(cornerRadius: 14)
                 .fill(Color(hex: "13161A").opacity(0.96))

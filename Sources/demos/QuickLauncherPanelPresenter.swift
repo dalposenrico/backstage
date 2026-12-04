@@ -2,24 +2,51 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class QuickLauncherPanelPresenter {
-    static let shared = QuickLauncherPanelPresenter()
-    private var panel: NSPanel?
+final class QuickLauncherPanelPresenter: NSObject, NSWindowDelegate {
+    enum PresentationMode: Equatable {
+        case hudAnchored
+        case standalone
+    }
 
-    private init() {}
+    static let shared = QuickLauncherPanelPresenter()
+    nonisolated static let panelWidth: CGFloat = 330
+
+    private static let originXKey = "standaloneQuickLauncherOriginX"
+    private static let originYKey = "standaloneQuickLauncherOriginY"
+
+    private let defaults: UserDefaults
+    private var panel: NSPanel?
+    private(set) var mode: PresentationMode?
+    private var hostedIsStandalone: Bool = false
+    private var openSettingsAction: (() -> Void)?
+
+    private init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        super.init()
+    }
+
+    func registerOpenSettingsAction(_ action: @escaping () -> Void) {
+        self.openSettingsAction = action
+    }
 
     func show(launcherStore: QuickLauncherStore) {
+        // When the standalone Floating Shortcuts panel is active, keep it independent
+        // of the main Floating HUD instead of snapping or hiding it with the HUD.
+        if mode == .standalone && panel != nil {
+            panel?.orderFrontRegardless()
+            return
+        }
         if let settings = SettingsStore.shared, !settings.isFloatingWidgetCollapsed {
-            hide()
+            hideHUDAnchored()
             return
         }
         guard let hudWindow = NSApp.windows.first(where: { $0.title == "goodvibrations HUD" }) else { return }
         guard hudWindow.frame.height <= 200 else {
-            hide()
+            hideHUDAnchored()
             return
         }
 
-        let panelWidth: CGFloat = 330
+        let panelWidth = Self.panelWidth
         let panelHeight = launcherStore.trayHeight
         let pillFrame = hudWindow.frame
 
@@ -36,14 +63,109 @@ final class QuickLauncherPanelPresenter {
         }
 
         let frame = NSRect(x: x, y: y, width: panelWidth, height: panelHeight)
+        mode = .hudAnchored
+        presentPanel(
+            frame: frame,
+            launcherStore: launcherStore,
+            isStandalone: false,
+            onClose: {
+                launcherStore.isTrayOpen = false
+            }
+        )
+    }
 
+    func showStandalone(launcherStore: QuickLauncherStore, settings: SettingsStore) {
+        let panelWidth = Self.panelWidth
+        let panelHeight = launcherStore.trayHeight
+
+        let savedOrigin = restoredStandaloneOrigin()
+        let targetScreen = screenContaining(origin: savedOrigin) ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let frame = Self.standaloneFrame(
+            panelWidth: panelWidth,
+            panelHeight: panelHeight,
+            savedOrigin: savedOrigin,
+            visibleFrame: visible
+        )
+
+        mode = .standalone
+        presentPanel(
+            frame: frame,
+            launcherStore: launcherStore,
+            isStandalone: true,
+            onClose: { [weak self, weak settings] in
+                settings?.isStandaloneQuickLauncherActive = false
+                self?.hideStandalone()
+            }
+        )
+    }
+
+    static func standaloneFrame(
+        panelWidth: CGFloat = panelWidth,
+        panelHeight: CGFloat,
+        savedOrigin: CGPoint?,
+        visibleFrame: NSRect
+    ) -> NSRect {
+        let margin: CGFloat = 8
+        var x: CGFloat
+        var y: CGFloat
+        if let savedOrigin {
+            x = savedOrigin.x
+            y = savedOrigin.y
+        } else {
+            x = visibleFrame.maxX - panelWidth - 24
+            y = visibleFrame.maxY - panelHeight - 64
+        }
+
+        let maxX = max(visibleFrame.minX + margin, visibleFrame.maxX - panelWidth - margin)
+        let maxY = max(visibleFrame.minY + margin, visibleFrame.maxY - panelHeight - margin)
+        x = max(visibleFrame.minX + margin, min(x, maxX))
+        y = max(visibleFrame.minY + margin, min(y, maxY))
+        return NSRect(x: x, y: y, width: panelWidth, height: panelHeight)
+    }
+
+    func hideHUDAnchored() {
+        guard mode == .hudAnchored else { return }
+        hidePanel()
+    }
+
+    func hideStandalone() {
+        guard mode == .standalone else { return }
+        hidePanel()
+    }
+
+    func hide() {
+        hidePanel()
+    }
+
+    private func presentPanel(
+        frame: NSRect,
+        launcherStore: QuickLauncherStore,
+        isStandalone: Bool,
+        onClose: @escaping () -> Void
+    ) {
         if let existing = panel {
+            if hostedIsStandalone != isStandalone {
+                existing.contentView = makeHostingView(
+                    frame: NSRect(origin: .zero, size: frame.size),
+                    launcherStore: launcherStore,
+                    isStandalone: isStandalone,
+                    onClose: onClose
+                )
+                hostedIsStandalone = isStandalone
+            }
+            existing.title = isStandalone ? "Floating Shortcuts" : "Quick Launcher Panel"
             existing.setFrame(frame, display: true)
-            existing.alphaValue = 0
-            existing.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.14
-                existing.animator().alphaValue = 1.0
+            existing.contentView?.frame = NSRect(origin: .zero, size: frame.size)
+            if existing.alphaValue < 0.99 || !existing.isVisible {
+                existing.alphaValue = 0
+                existing.orderFrontRegardless()
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.14
+                    existing.animator().alphaValue = 1.0
+                }
+            } else {
+                existing.orderFrontRegardless()
             }
             return
         }
@@ -54,7 +176,7 @@ final class QuickLauncherPanelPresenter {
             backing: .buffered,
             defer: false
         )
-        newPanel.title = "Quick Launcher Panel"
+        newPanel.title = isStandalone ? "Floating Shortcuts" : "Quick Launcher Panel"
         newPanel.isFloatingPanel = true
         newPanel.level = .floating
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -63,18 +185,15 @@ final class QuickLauncherPanelPresenter {
         newPanel.hasShadow = true
         newPanel.isMovable = true
         newPanel.isMovableByWindowBackground = true
+        newPanel.delegate = self
 
-        let closer = PluginCloserManager.shared ?? PluginCloserManager()
-        let rootView = QuickLauncherTrayView()
-            .environmentObject(launcherStore)
-            .environmentObject(closer)
-
-        let hostingView = NSHostingView(rootView: rootView)
-        hostingView.frame = NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight)
-        hostingView.wantsLayer = true
-        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
-
-        newPanel.contentView = hostingView
+        newPanel.contentView = makeHostingView(
+            frame: NSRect(origin: .zero, size: frame.size),
+            launcherStore: launcherStore,
+            isStandalone: isStandalone,
+            onClose: onClose
+        )
+        hostedIsStandalone = isStandalone
         newPanel.alphaValue = 0
         newPanel.orderFrontRegardless()
 
@@ -86,22 +205,53 @@ final class QuickLauncherPanelPresenter {
         self.panel = newPanel
     }
 
-    func hide() {
-        guard let panel = panel else { return }
+    private func makeHostingView(
+        frame: NSRect,
+        launcherStore: QuickLauncherStore,
+        isStandalone: Bool,
+        onClose: @escaping () -> Void
+    ) -> NSHostingView<AnyView> {
+        let closer = PluginCloserManager.shared ?? PluginCloserManager()
+        let rootView = QuickLauncherTrayView(
+            isStandalone: isStandalone,
+            onOpenSettings: { [weak self] in
+                SettingsStore.shared?.requestedSettingsTab = "Shortcuts"
+                NSApp.activate(ignoringOtherApps: true)
+                self?.openSettingsAction?()
+            },
+            onClose: onClose
+        )
+        .environmentObject(launcherStore)
+        .environmentObject(closer)
+
+        let hostingView = NSHostingView(rootView: AnyView(rootView))
+        hostingView.frame = frame
+        hostingView.wantsLayer = true
+        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+        return hostingView
+    }
+
+    private func hidePanel() {
+        mode = nil
+        guard let panelToHide = panel else { return }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.12
-            panel.animator().alphaValue = 0
+            panelToHide.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             Task { @MainActor in
-                self?.panel?.orderOut(nil)
-                self?.panel = nil
+                // Only tear down if no new show() call reused/replaced this panel while fading out.
+                guard self?.mode == nil else { return }
+                panelToHide.orderOut(nil)
+                if self?.panel === panelToHide {
+                    self?.panel = nil
+                }
             }
         })
     }
 
     func updatePosition(hudWindow: NSWindow, launcherStore: QuickLauncherStore) {
-        guard let panel = panel, panel.isVisible else { return }
-        let panelWidth: CGFloat = 330
+        guard mode == .hudAnchored, let panel = panel, panel.isVisible else { return }
+        let panelWidth = Self.panelWidth
         let panelHeight = launcherStore.trayHeight
         let pillFrame = hudWindow.frame
 
@@ -117,5 +267,49 @@ final class QuickLauncherPanelPresenter {
         }
 
         panel.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
+    func updateSizeIfNeeded(launcherStore: QuickLauncherStore) {
+        guard let panel = panel, mode != nil else { return }
+        let newHeight = launcherStore.trayHeight
+        let oldFrame = panel.frame
+        guard abs(oldFrame.height - newHeight) > 0.5 else { return }
+
+        let visible = (panel.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let newY = max(visible.minY + 8, min(oldFrame.maxY - newHeight, visible.maxY - newHeight - 8))
+        let newFrame = NSRect(x: oldFrame.origin.x, y: newY, width: Self.panelWidth, height: newHeight)
+        panel.setFrame(newFrame, display: true, animate: false)
+        panel.contentView?.frame = NSRect(origin: .zero, size: newFrame.size)
+        if mode == .standalone {
+            saveStandaloneOrigin(newFrame.origin)
+        }
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard mode == .standalone,
+              let movedWindow = notification.object as? NSWindow,
+              movedWindow === panel else { return }
+        saveStandaloneOrigin(movedWindow.frame.origin)
+    }
+
+    private func restoredStandaloneOrigin() -> CGPoint? {
+        guard defaults.object(forKey: Self.originXKey) != nil,
+              defaults.object(forKey: Self.originYKey) != nil else {
+            return nil
+        }
+        return CGPoint(
+            x: defaults.double(forKey: Self.originXKey),
+            y: defaults.double(forKey: Self.originYKey)
+        )
+    }
+
+    private func saveStandaloneOrigin(_ origin: CGPoint) {
+        defaults.set(Double(origin.x), forKey: Self.originXKey)
+        defaults.set(Double(origin.y), forKey: Self.originYKey)
+    }
+
+    private func screenContaining(origin: CGPoint?) -> NSScreen? {
+        guard let origin else { return nil }
+        return NSScreen.screens.first { $0.visibleFrame.contains(origin) }
     }
 }

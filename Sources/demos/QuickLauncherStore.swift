@@ -170,10 +170,10 @@ public final class QuickLauncherStore: ObservableObject {
                     QuickLauncherPanelPresenter.shared.show(launcherStore: self)
                 } else {
                     // Expanded HUD embeds QuickLauncherTrayView inline; never show a second floating panel.
-                    QuickLauncherPanelPresenter.shared.hide()
+                    QuickLauncherPanelPresenter.shared.hideHUDAnchored()
                 }
             } else {
-                QuickLauncherPanelPresenter.shared.hide()
+                QuickLauncherPanelPresenter.shared.hideHUDAnchored()
             }
         }
     }

@@ -82,24 +82,45 @@ struct SettingsView: View {
             launchAtLogin.refresh()
             settings.refreshAvailableAbletonApps()
             clientManager.refreshDiscoveredClients()
+            applyRequestedTabIfNeeded()
         }
+        .onChange(of: settings.requestedSettingsTab) {
+            applyRequestedTabIfNeeded()
+        }
+    }
+
+    private func applyRequestedTabIfNeeded() {
+        guard let requested = settings.requestedSettingsTab else { return }
+        if let tab = SettingsTab(rawValue: requested) {
+            selectedTab = tab
+        }
+        settings.requestedSettingsTab = nil
     }
 
     // MARK: - General Tab
 
     private var anyQuickAccessEnabled: Bool {
-        settings.isMenuBarExtraEnabled || settings.isFloatingWidgetActive || spotlightHotkey.isEnabled
+        settings.isMenuBarExtraEnabled
+            || settings.isFloatingWidgetActive
+            || settings.isStandaloneQuickLauncherActive
+            || spotlightHotkey.isEnabled
     }
 
     private var activeQuickAccessCount: Int {
-        [settings.isMenuBarExtraEnabled, settings.isFloatingWidgetActive, spotlightHotkey.isEnabled]
-            .filter { $0 }
-            .count
+        [
+            settings.isMenuBarExtraEnabled,
+            settings.isFloatingWidgetActive,
+            settings.isStandaloneQuickLauncherActive,
+            spotlightHotkey.isEnabled
+        ]
+        .filter { $0 }
+        .count
     }
 
     private func setAllQuickAccessEnabled(_ enabled: Bool) {
         settings.isMenuBarExtraEnabled = enabled
         setFloatingHUDActive(enabled)
+        setStandaloneShortcutsActive(enabled)
         spotlightHotkey.isEnabled = enabled
     }
 
@@ -112,15 +133,27 @@ struct SettingsView: View {
                 collapsed: settings.isFloatingWidgetCollapsed
             )
         } else {
-            QuickLauncherPanelPresenter.shared.hide()
+            QuickLauncherPanelPresenter.shared.hideHUDAnchored()
             WindowPresenter.hideFloatingWidget()
             dismissWindow(id: "floating-widget")
         }
     }
 
+    private func setStandaloneShortcutsActive(_ active: Bool) {
+        settings.isStandaloneQuickLauncherActive = active
+        if active {
+            QuickLauncherPanelPresenter.shared.showStandalone(
+                launcherStore: launcherStore,
+                settings: settings
+            )
+        } else {
+            QuickLauncherPanelPresenter.shared.hideStandalone()
+        }
+    }
+
     private var generalTab: some View {
         Form {
-            // Quick Access & Overlays (Menu Bar, Floating HUD, Spotlight Search)
+            // Quick Access & Overlays (Menu Bar, Floating HUD, Floating Shortcuts, Spotlight Search)
             Section {
                 VStack(alignment: .leading, spacing: 2) {
                     Toggle("Menu Bar Quick Access", isOn: $settings.isMenuBarExtraEnabled)
@@ -135,6 +168,25 @@ struct SettingsView: View {
                         set: { setFloatingHUDActive($0) }
                     ))
                     Text("Show the floating studio HUD / puck on top of other windows.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Toggle("Floating Shortcuts", isOn: Binding(
+                            get: { settings.isStandaloneQuickLauncherActive },
+                            set: { setStandaloneShortcutsActive($0) }
+                        ))
+                        Spacer()
+                        Button("Customize") {
+                            selectedTab = .shortcuts
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("Add or edit shortcuts in Shortcuts")
+                    }
+                    Text("Show a standalone floating shortcuts panel on top of other windows, separate from the Floating HUD.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -158,7 +210,7 @@ struct SettingsView: View {
                 HStack {
                     Text(activeQuickAccessCount == 0
                          ? "All quick access overlays are turned off"
-                         : "\(activeQuickAccessCount) of 3 active")
+                         : "\(activeQuickAccessCount) of 4 active")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -640,9 +692,14 @@ struct SettingsView: View {
                     .font(.headline)
             }
 
-            // Quick Plugin Launcher
+            // Floating Shortcuts & Quick Plugin Launcher
             Section {
-                Text("Tap buttons in the floating dock's pop-out tray to trigger your plugin macros or keystrokes directly in Ableton Live.")
+                Toggle("Show standalone floating shortcuts panel", isOn: Binding(
+                    get: { settings.isStandaloneQuickLauncherActive },
+                    set: { setStandaloneShortcutsActive($0) }
+                ))
+
+                Text("Show these shortcut buttons in their own floating window on screen—separate from the main Floating HUD—or pop them out from the HUD's bolt icon.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -690,7 +747,7 @@ struct SettingsView: View {
                 }
 
                 HStack {
-                    Button("+ Add Action") {
+                    Button("+ Add Shortcut") {
                         let nextNum = String(launcherStore.items.count + 1)
                         launcherStore.addItem(title: "New Action", key: nextNum)
                     }
@@ -708,8 +765,13 @@ struct SettingsView: View {
                 }
                 .padding(.top, 4)
             } header: {
-                Label("Quick Plugin Launcher", systemImage: "bolt.fill")
+                Label("Floating Shortcuts & Quick Launcher", systemImage: "bolt.fill")
                     .font(.headline)
+            }
+            .onChange(of: launcherStore.items.count) {
+                if settings.isStandaloneQuickLauncherActive {
+                    QuickLauncherPanelPresenter.shared.updateSizeIfNeeded(launcherStore: launcherStore)
+                }
             }
         }
         .formStyle(.grouped)

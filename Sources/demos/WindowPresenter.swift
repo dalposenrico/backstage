@@ -206,7 +206,7 @@ enum WindowPresenter {
     }
 
     static func hideFloatingWidget() {
-        QuickLauncherPanelPresenter.shared.hide()
+        QuickLauncherPanelPresenter.shared.hideHUDAnchored()
         if let window = NSApp.windows.first(where: { $0.title == "goodvibrations HUD" }) {
             window.orderOut(nil)
             window.close()

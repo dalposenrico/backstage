@@ -250,6 +250,10 @@ class SettingsStore: ObservableObject {
     @Published var isFloatingWidgetActive: Bool {
         didSet { defaults.set(isFloatingWidgetActive, forKey: "isFloatingWidgetActive") }
     }
+    @Published var isStandaloneQuickLauncherActive: Bool {
+        didSet { defaults.set(isStandaloneQuickLauncherActive, forKey: "isStandaloneQuickLauncherActive") }
+    }
+    @Published var requestedSettingsTab: String? = nil
     private var storedIsMenuBarExtraEnabled: Bool
 
     /// Guarded manually against redundant writes because macOS `MenuBarExtra(isInserted:)`
@@ -352,6 +356,12 @@ class SettingsStore: ObservableObject {
             isFloatingWidgetActive = storedActive
         } else {
             isFloatingWidgetActive = true
+        }
+
+        if let storedStandaloneLauncher = defaults.object(forKey: "isStandaloneQuickLauncherActive") as? Bool {
+            isStandaloneQuickLauncherActive = storedStandaloneLauncher
+        } else {
+            isStandaloneQuickLauncherActive = false
         }
 
         if let storedMenuBar = defaults.object(forKey: "isMenuBarExtraEnabled") as? Bool {

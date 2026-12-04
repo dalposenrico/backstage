@@ -14,6 +14,7 @@ struct FavouritesMenuView: View {
     @EnvironmentObject private var globalHotkey: GlobalHotkeyManager
     @EnvironmentObject private var dailyFocus: DailyFocusStore
     @EnvironmentObject private var pluginCloser: PluginCloserManager
+    @EnvironmentObject private var launcherStore: QuickLauncherStore
     @Environment(\.openWindow) private var openWindow
     @State private var selectedTab: QuickAccessTab = .songs
     @State private var searchText = ""
@@ -204,6 +205,7 @@ struct FavouritesMenuView: View {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             floatingHudRow
+                            floatingShortcutsRow
                             if showsAbletonExport { abletonExportRow }
                             if showsABCompare { abCompareRow }
                             if showsProjectNotes { projectNotesRow }
@@ -248,6 +250,42 @@ struct FavouritesMenuView: View {
                         WindowPresenter.showFloatingWidget(pinned: settings.isFloatingWidgetPinned, collapsed: settings.isFloatingWidgetCollapsed)
                     } else {
                         WindowPresenter.hideFloatingWidget()
+                    }
+                }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) { Divider().padding(.leading, 48) }
+    }
+
+    private var floatingShortcutsRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "bolt.fill")
+                .font(.system(size: 16))
+                .foregroundStyle(.tint)
+                .frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Floating Shortcuts")
+                Text("Standalone floating shortcuts pad separate from HUD")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Toggle("", isOn: Binding(
+                get: { settings.isStandaloneQuickLauncherActive },
+                set: { active in
+                    settings.isStandaloneQuickLauncherActive = active
+                    if active {
+                        QuickLauncherPanelPresenter.shared.showStandalone(
+                            launcherStore: launcherStore,
+                            settings: settings
+                        )
+                    } else {
+                        QuickLauncherPanelPresenter.shared.hideStandalone()
                     }
                 }
             ))

@@ -124,4 +124,45 @@ final class QuickLauncherStoreTests: XCTestCase {
         let collapsedStore = QuickLauncherStore(defaults: defaults)
         XCTAssertTrue(collapsedStore.shouldPresentFloatingPanel)
     }
+
+    func testStandaloneQuickLauncherSettingDefaultsFalseAndPersists() throws {
+        let suiteName = "QuickLauncherStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let initial = SettingsStore(defaults: defaults, refreshApps: false)
+        XCTAssertFalse(initial.isStandaloneQuickLauncherActive)
+
+        initial.isStandaloneQuickLauncherActive = true
+        let reloaded = SettingsStore(defaults: defaults, refreshApps: false)
+        XCTAssertTrue(reloaded.isStandaloneQuickLauncherActive)
+    }
+
+    func testStandaloneFrameDefaultsAndClampsSavedOrigin() {
+        let visible = NSRect(x: 0, y: 25, width: 1440, height: 875)
+
+        let defaultFrame = QuickLauncherPanelPresenter.standaloneFrame(
+            panelHeight: 240,
+            savedOrigin: nil,
+            visibleFrame: visible
+        )
+        XCTAssertEqual(defaultFrame.width, QuickLauncherPanelPresenter.panelWidth)
+        XCTAssertEqual(defaultFrame.height, 240)
+        XCTAssertTrue(visible.contains(defaultFrame))
+
+        let offscreen = QuickLauncherPanelPresenter.standaloneFrame(
+            panelHeight: 240,
+            savedOrigin: CGPoint(x: 5000, y: -200),
+            visibleFrame: visible
+        )
+        XCTAssertLessThanOrEqual(offscreen.maxX, visible.maxX - 8)
+        XCTAssertGreaterThanOrEqual(offscreen.minY, visible.minY + 8)
+
+        let restored = QuickLauncherPanelPresenter.standaloneFrame(
+            panelHeight: 240,
+            savedOrigin: CGPoint(x: 320, y: 400),
+            visibleFrame: visible
+        )
+        XCTAssertEqual(restored.origin, CGPoint(x: 320, y: 400))
+    }
 }

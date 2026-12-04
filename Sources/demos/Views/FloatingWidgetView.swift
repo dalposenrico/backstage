@@ -99,7 +99,7 @@ struct FloatingWidgetView: View {
                         updateCollapsedWindowSize(animated: false)
                     } else {
                         isContentReady = true
-                        QuickLauncherPanelPresenter.shared.hide()
+                        QuickLauncherPanelPresenter.shared.hideHUDAnchored()
                     }
                 }
                 .onChange(of: settings.showAppIconOnPuck) {

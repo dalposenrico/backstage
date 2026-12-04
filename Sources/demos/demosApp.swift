@@ -259,6 +259,7 @@ struct demosApp: App {
                 .environmentObject(globalHotkey)
                 .environmentObject(dailyFocus)
                 .environmentObject(pluginCloser)
+                .environmentObject(launcherStore)
         } label: {
             Image(systemName: "music.note")
         }
@@ -349,6 +350,18 @@ struct demosApp: App {
             }
         }
         .keyboardShortcut("w", modifiers: [.command, .shift])
+
+        Button(settings.isStandaloneQuickLauncherActive ? "Hide Floating Shortcuts" : "Show Floating Shortcuts") {
+            settings.isStandaloneQuickLauncherActive.toggle()
+            if settings.isStandaloneQuickLauncherActive {
+                QuickLauncherPanelPresenter.shared.showStandalone(
+                    launcherStore: launcherStore,
+                    settings: settings
+                )
+            } else {
+                QuickLauncherPanelPresenter.shared.hideStandalone()
+            }
+        }
 
         Divider()
 
