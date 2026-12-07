@@ -1093,11 +1093,12 @@ private struct BrowserProjectRow: View {
             .frame(width: compact ? 150 : 190, alignment: .leading)
             .clipped()
 
-            // 3. Key column (e.g. E minor, F# major, C major *)
+            // 3. Key column (e.g. E Minor, F♯ Major, —)
             let effectiveKey = metadataStore.metadata(for: project).musicalKey ?? project.displayKey
             Text(effectiveKey)
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(effectiveKey.contains("*") ? .secondaryText : .accent)
+                .foregroundColor(effectiveKey == "—" ? .tertiaryText : (effectiveKey.contains("*") ? .secondaryText : .accent))
+                .lineLimit(1)
                 .frame(width: 80, alignment: .leading)
 
             // 4. Tempo column (e.g. 100, 140, 135)

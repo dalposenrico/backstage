@@ -22,7 +22,7 @@ struct ProjectFolderStamp: Codable, Equatable, Sendable {
 }
 
 struct LibrarySnapshot: Codable, Sendable {
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     var version: Int = currentVersion
     var rootPath: String

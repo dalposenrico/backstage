@@ -24,7 +24,7 @@ struct CachedInspection: Codable, Equatable {
         liveVersion: String? = nil,
         tracksCount: Int? = nil,
         samplesCount: Int? = nil,
-        schemaVersion: Int? = 2
+        schemaVersion: Int? = 3
     ) {
         self.bpm = bpm
         self.plugins = plugins

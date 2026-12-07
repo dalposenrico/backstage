@@ -513,7 +513,7 @@ enum ProjectScanner {
         }
 
         if let cached = cache.cached(for: fingerprint),
-           cached.schemaVersion == 2 || cached.tracksCount != nil {
+           cached.schemaVersion == 3 {
             return resume(cached)
         }
 
@@ -531,7 +531,7 @@ enum ProjectScanner {
                 liveVersion: inspected.liveVersion,
                 tracksCount: inspected.tracksCount,
                 samplesCount: inspected.samplesCount,
-                schemaVersion: 2
+                schemaVersion: 3
             ),
             for: fingerprint
         )

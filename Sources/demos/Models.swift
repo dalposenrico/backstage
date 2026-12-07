@@ -268,7 +268,7 @@ struct Project: Identifiable, Hashable, Codable, Sendable {
     }
 
     var displayKey: String {
-        key ?? "C major *"
+        key ?? "—"
     }
 
     var displayTimeSignature: String {

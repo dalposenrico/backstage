@@ -249,37 +249,64 @@ enum AbletonProjectInspector {
         return "\(num)/\(denom)"
     }
 
-    private static func readScale(in xml: String) -> String? {
-        let noteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
-        if let scaleRange = xml.range(of: "<ScaleInformation>") ?? xml.range(of: "<Scale>") {
-            let endIdx = xml.index(scaleRange.lowerBound, offsetBy: min(600, xml.distance(from: scaleRange.lowerBound, to: xml.endIndex)))
-            let slice = String(xml[scaleRange.lowerBound..<endIdx])
+    static func readScale(in xml: String) -> String? {
+        let noteNames = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
 
-            var rootIdx: Int? = nil
-            if let rootMatch = slice.range(of: #"RootNote\s+Value=\"([0-9]+)\""#, options: .regularExpression) {
-                let str = String(slice[rootMatch])
-                if let val = str.components(separatedBy: "Value=\"").last?.components(separatedBy: "\"").first, let idx = Int(val), idx >= 0 && idx < 12 {
-                    rootIdx = idx
-                }
-            }
+        // Song-level Scale Mode in Live 12+ sits directly after </Grid> and uses <InKey Value="..." />
+        // (whereas MIDI clips use <IsInKey Value="..." /> earlier in the file).
+        let pattern: String
+        if xml.range(of: #"</Grid>\s*<ScaleInformation>"#, options: .regularExpression) != nil {
+            pattern = #"</Grid>\s*<ScaleInformation>([\s\S]*?)</ScaleInformation>([\s\S]{0,240})"#
+        } else {
+            pattern = #"<ScaleInformation>([\s\S]*?)</ScaleInformation>([\s\S]{0,240})"#
+        }
 
-            var scaleName = "Major"
-            if let nameMatch = slice.range(of: #"Name\s+Value=\"([^\"]+)\""#, options: .regularExpression) {
-                let str = String(slice[nameMatch])
-                if let val = str.components(separatedBy: "Value=\"").last?.components(separatedBy: "\"").first {
-                    scaleName = val
-                }
-            }
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: xml, range: NSRange(xml.startIndex..., in: xml)),
+              let infoRange = Range(match.range(at: 1), in: xml),
+              let trailingRange = Range(match.range(at: 2), in: xml) else {
+            return nil
+        }
 
-            if let r = rootIdx {
-                let isMinor = scaleName.lowercased().contains("minor")
-                let note = noteNames[r]
-                let mode = isMinor ? "minor" : "major"
-                let isDefault = (r == 0 && !isMinor)
-                return isDefault ? "\(note) \(mode) *" : "\(note) \(mode)"
+        let trailing = String(xml[trailingRange])
+        guard let inKeyRegex = try? NSRegularExpression(pattern: #"<InKey\s+Value=\"([^\"]+)\""#, options: .caseInsensitive),
+              let inKeyMatch = inKeyRegex.firstMatch(in: trailing, range: NSRange(trailing.startIndex..., in: trailing)),
+              let inKeyRange = Range(inKeyMatch.range(at: 1), in: trailing) else {
+            return nil
+        }
+
+        let inKeyRaw = trailing[inKeyRange].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard inKeyRaw == "true" || inKeyRaw == "1" else {
+            return nil
+        }
+
+        let scaleBlock = String(xml[infoRange])
+        var rootIdx: Int?
+        if let rootRegex = try? NSRegularExpression(pattern: #"<(?:Root|RootNote)\s+Value=\"([0-9]+)\""#),
+           let rootMatch = rootRegex.firstMatch(in: scaleBlock, range: NSRange(scaleBlock.startIndex..., in: scaleBlock)),
+           let rootRange = Range(rootMatch.range(at: 1), in: scaleBlock),
+           let idx = Int(scaleBlock[rootRange]),
+           noteNames.indices.contains(idx) {
+            rootIdx = idx
+        }
+
+        guard let r = rootIdx else { return nil }
+
+        var modeTitle = ProjectKeyMode.major.storedTitle
+        if let nameRegex = try? NSRegularExpression(pattern: #"<Name\s+Value=\"([^\"]+)\""#),
+           let nameMatch = nameRegex.firstMatch(in: scaleBlock, range: NSRange(scaleBlock.startIndex..., in: scaleBlock)),
+           let nameRange = Range(nameMatch.range(at: 1), in: scaleBlock) {
+            let rawName = decodeXMLEntities(String(scaleBlock[nameRange])).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let scaleIdx = Int(rawName), ProjectKeyMode.allCases.indices.contains(scaleIdx) {
+                modeTitle = ProjectKeyMode.allCases[scaleIdx].storedTitle
+            } else if let parsed = ProjectMusicalKeys.selection(from: "C \(rawName)") {
+                modeTitle = parsed.mode.storedTitle
+            } else if !rawName.isEmpty {
+                modeTitle = rawName
             }
         }
-        return "C major *"
+
+        return "\(noteNames[r]) \(modeTitle)"
     }
 
     private static func countOccurrences(of substring: String, in string: String) -> Int {
