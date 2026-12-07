@@ -736,7 +736,7 @@ struct TrackListView: View {
 
     private var projectActionsMenu: some View {
         Menu {
-            Button { NSWorkspace.shared.open(project.folderURL) } label: {
+            Button { FinderPresenter.openFolder(project.folderURL) } label: {
                 Label("Show in Finder", systemImage: "folder")
             }
             Button { store.toggleFavourite(project) } label: {
@@ -1043,7 +1043,7 @@ struct TrackRow: View {
             }
             Divider()
             Button("Show in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([track.url])
+                FinderPresenter.reveal(track.url)
             }
         }
     }

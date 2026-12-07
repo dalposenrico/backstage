@@ -98,10 +98,7 @@ final class SpotlightSearchController: ObservableObject {
     var onRequestDismiss: ((_ restorePreviousApp: Bool, _ immediate: Bool) -> Void)?
     var onContentSizeHintChanged: (() -> Void)?
     var revealInFinderAction: ((URL) -> Void) = { url in
-        NSWorkspace.shared.activateFileViewerSelecting([url])
-        if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
-            finder.activate()
-        }
+        FinderPresenter.reveal(url)
     }
 
     func configure(

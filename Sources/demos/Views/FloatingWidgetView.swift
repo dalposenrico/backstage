@@ -1092,7 +1092,7 @@ struct FloatingWidgetView: View {
             // Open Project Folder in Finder Button
             if let project = store.currentOpenProject ?? activeProject {
                 Button {
-                    NSWorkspace.shared.open(project.folderURL)
+                    FinderPresenter.openFolder(project.folderURL)
                 } label: {
                     Image(systemName: "folder.fill")
                         .font(.system(size: 9, weight: .bold))
@@ -1214,7 +1214,7 @@ struct FloatingWidgetView: View {
 
                 if store.isExternalProject(project) {
                     Button {
-                        NSWorkspace.shared.open(project.folderURL)
+                        FinderPresenter.openFolder(project.folderURL)
                     } label: {
                         HStack(spacing: 3) {
                             Image(systemName: "folder.fill")
@@ -1307,7 +1307,7 @@ struct FloatingWidgetView: View {
                 }
 
                 Button {
-                    NSWorkspace.shared.open(project.folderURL)
+                    FinderPresenter.openFolder(project.folderURL)
                 } label: {
                     Image(systemName: "folder.fill")
                         .font(.system(size: 9.5))
@@ -1676,7 +1676,7 @@ struct FloatingWidgetView: View {
                             .font(.system(size: 8))
                             .foregroundStyle(.secondary)
                         Button {
-                            NSWorkspace.shared.open(project.folderURL)
+                            FinderPresenter.openFolder(project.folderURL)
                         } label: {
                             HStack(spacing: 2) {
                                 Image(systemName: "folder.fill")
@@ -1736,7 +1736,7 @@ struct FloatingWidgetView: View {
 
             // 1-Click Open in Finder Button
             Button {
-                NSWorkspace.shared.open(project.folderURL)
+                FinderPresenter.openFolder(project.folderURL)
             } label: {
                 Image(systemName: "folder")
                     .font(.system(size: 9.5))

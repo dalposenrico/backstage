@@ -871,7 +871,7 @@ private struct ProjectGalleryView: View {
                                 store.selectedProject = project
                                 openWindow(id: "project-artwork")
                             }
-                            Button("Open in Finder") { NSWorkspace.shared.open(project.folderURL) }
+                            Button("Open in Finder") { FinderPresenter.openFolder(project.folderURL) }
                         }
 
                         HStack(alignment: .top, spacing: 8) {
@@ -896,7 +896,7 @@ private struct ProjectGalleryView: View {
                                     Button("Remove Artwork") { artworkStore.remove(for: project) }
                                 }
                                 Divider()
-                                Button("Show in Finder") { NSWorkspace.shared.open(project.folderURL) }
+                                Button("Show in Finder") { FinderPresenter.openFolder(project.folderURL) }
                             } label: {
                                 Image(systemName: "ellipsis")
                                     .font(.system(size: 14, weight: .semibold))
@@ -1172,7 +1172,7 @@ private struct BrowserProjectRow: View {
                     .disabled(project.newestAbletonVersion == nil)
                     .help("Open in Ableton Live")
 
-                    Button { NSWorkspace.shared.open(project.folderURL) } label: {
+                    Button { FinderPresenter.openFolder(project.folderURL) } label: {
                         Image(systemName: "folder")
                             .font(.system(size: 11))
                             .foregroundColor(.secondaryText)
@@ -1243,7 +1243,7 @@ private struct BrowserProjectRow: View {
                     }
                 }
             }
-            Button("Reveal in Finder") { NSWorkspace.shared.open(project.folderURL) }
+            Button("Reveal in Finder") { FinderPresenter.openFolder(project.folderURL) }
         }
     }
 

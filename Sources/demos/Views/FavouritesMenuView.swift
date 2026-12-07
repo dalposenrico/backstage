@@ -711,7 +711,7 @@ struct FavouritesMenuView: View {
         HStack(spacing: 8) {
             Button {
                 if let track = project.sortedTracks.first { store.playTrack(track) }
-                else { NSWorkspace.shared.open(project.folderURL) }
+                else { FinderPresenter.openFolder(project.folderURL) }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: store.favourites.contains(project.folderURL) ? "star.fill" : "music.note")
@@ -790,7 +790,7 @@ struct FavouritesMenuView: View {
                 untitledMenu(track: latestExport, project: project)
             }
 
-            Button { NSWorkspace.shared.open(project.folderURL) } label: {
+            Button { FinderPresenter.openFolder(project.folderURL) } label: {
                 Image(systemName: "folder.fill")
                     .font(.system(size: 11))
             }

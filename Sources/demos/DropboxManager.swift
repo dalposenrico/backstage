@@ -131,7 +131,7 @@ final class DropboxManager: ObservableObject {
 
     /// Reveals the folder in Finder.
     func revealInFinder(url: URL) {
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        FinderPresenter.reveal(url)
     }
 
     /// Computes the direct Dropbox Web URL for a local Dropbox folder path.

@@ -351,7 +351,7 @@ struct ListeningTrackDetailsSheet: View {
                             title: "Show in Finder",
                             trailing: track.url.lastPathComponent
                         ) {
-                            NSWorkspace.shared.activateFileViewerSelecting([track.url])
+                            FinderPresenter.reveal(track.url)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

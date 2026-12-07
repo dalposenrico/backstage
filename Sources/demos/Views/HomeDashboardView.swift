@@ -1303,7 +1303,7 @@ private struct FocusCategoryGroupSection: View {
                 // Reveal Category Folder in Finder
                 if let url = categoryFolderURL, FileManager.default.fileExists(atPath: url.path) {
                     Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                        FinderPresenter.reveal(url)
                     } label: {
                         Image(systemName: "folder")
                             .font(.system(size: 11))

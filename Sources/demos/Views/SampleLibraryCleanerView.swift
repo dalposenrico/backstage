@@ -484,7 +484,7 @@ struct SampleLibraryCleanerView: View {
                 .frame(width: 70, alignment: .trailing)
 
             Button(action: {
-                NSWorkspace.shared.selectFile(item.fileURL.path, inFileViewerRootedAtPath: "")
+                FinderPresenter.reveal(item.fileURL)
             }) {
                 Image(systemName: "arrow.up.forward.app")
                     .font(.system(size: 10))
@@ -502,7 +502,7 @@ struct SampleLibraryCleanerView: View {
         }
         .contextMenu {
             Button("Reveal in Finder") {
-                NSWorkspace.shared.selectFile(item.fileURL.path, inFileViewerRootedAtPath: "")
+                FinderPresenter.reveal(item.fileURL)
             }
             if item.status.isDeletable {
                 Button(isSelected ? "Deselect" : "Select") {

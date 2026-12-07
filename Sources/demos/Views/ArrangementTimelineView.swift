@@ -765,7 +765,7 @@ struct ArrangementTimelineView: View {
                     auditionButton(for: clip)
 
                     Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([sampleURL])
+                        FinderPresenter.reveal(sampleURL)
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "folder")

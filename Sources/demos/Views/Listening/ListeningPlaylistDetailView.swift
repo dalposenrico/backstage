@@ -416,7 +416,7 @@ struct ListeningPlaylistDetailView: View {
         Divider()
 
         Button("Show in Finder") {
-            NSWorkspace.shared.activateFileViewerSelecting([track.url])
+            FinderPresenter.reveal(track.url)
         }
 
         if originalIndex > 0 {

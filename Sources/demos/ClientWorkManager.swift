@@ -257,7 +257,7 @@ final class ClientWorkManager: ObservableObject {
 
     /// Reveals a folder in Finder.
     func revealInFinder(url: URL) {
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        FinderPresenter.reveal(url)
     }
 }
 

@@ -659,7 +659,7 @@ private struct CollectionRow: View {
         .contextMenu {
             if let collectionURL {
                 Button(hidden ? "Unhide Folder" : "Hide Folder") { toggleHidden() }
-                Button("Show in Finder") { NSWorkspace.shared.open(collectionURL) }
+                Button("Show in Finder") { FinderPresenter.openFolder(collectionURL) }
             }
         }
         .help(expandable ? "Select this folder, or use the chevron to show nested folders" : "Show projects in this folder")
@@ -992,7 +992,7 @@ struct ProjectRow: View {
                     .buttonStyle(.plain)
                     .help(store.favourites.contains(project.folderURL) ? "Remove from widget" : "Add to widget")
 
-                    Button { NSWorkspace.shared.open(project.folderURL) } label: {
+                    Button { FinderPresenter.openFolder(project.folderURL) } label: {
                         Image(systemName: "folder.badge.arrow.up")
                             .font(.system(size: 13))
                             .foregroundColor(.secondaryText)

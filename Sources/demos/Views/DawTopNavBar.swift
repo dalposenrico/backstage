@@ -340,7 +340,7 @@ struct DawTopNavBar: View {
                 store.openInAbleton(project)
             }
             Button("Show in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([project.folderURL])
+                FinderPresenter.reveal(project.folderURL)
             }
         }
     }

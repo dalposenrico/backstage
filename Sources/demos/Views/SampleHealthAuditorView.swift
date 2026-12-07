@@ -322,7 +322,7 @@ struct SampleHealthAuditorView: View {
             // 10. Reveal in Finder button
             if let url = item.fileURL {
                 Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                    FinderPresenter.reveal(url)
                 } label: {
                     Image(systemName: "folder")
                         .font(.system(size: 10))

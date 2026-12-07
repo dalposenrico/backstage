@@ -108,7 +108,7 @@ final class ToolLauncherStore: ObservableObject {
     }
 
     func reveal(_ tool: ToolLauncher) {
-        NSWorkspace.shared.activateFileViewerSelecting([tool.url])
+        FinderPresenter.reveal(tool.url)
     }
 
     func remove(_ tool: ToolLauncher) {
