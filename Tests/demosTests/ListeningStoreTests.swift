@@ -174,4 +174,40 @@ final class ListeningStoreTests: XCTestCase {
         XCTAssertEqual(store.playlist(for: playlist.id)?.tracks.count, 1)
         XCTAssertTrue(FileManager.default.fileExists(atPath: file1.path), "Original audio file must never be deleted")
     }
+
+    func testRandomTrackCandidatePrefersPlaylistThenFolderThenAll() throws {
+        let store = makeStore()
+        let folderA = store.createFolder(name: "Folder A")
+        let folderB = store.createFolder(name: "Folder B")
+
+        let fileA1 = tempDir.appendingPathComponent("a1.wav")
+        let fileA2 = tempDir.appendingPathComponent("a2.wav")
+        let fileB1 = tempDir.appendingPathComponent("b1.wav")
+        try Data("a1".utf8).write(to: fileA1)
+        try Data("a2".utf8).write(to: fileA2)
+        try Data("b1".utf8).write(to: fileB1)
+
+        let playlistA = store.createPlaylist(name: "Playlist A", folderID: folderA.id)
+        let playlistB = store.createPlaylist(name: "Playlist B", folderID: folderB.id)
+        store.addAudioFiles([fileA1, fileA2], projects: [], to: playlistA.id)
+        store.addAudioFiles([fileB1], projects: [], to: playlistB.id)
+
+        let playlistPick = store.randomTrackCandidate(
+            preferredPlaylistID: playlistA.id,
+            fallbackPlaylistID: nil,
+            folderID: folderB.id,
+            excludingTrackID: fileA1
+        )
+        XCTAssertEqual(playlistPick?.playlist.id, playlistA.id)
+        XCTAssertEqual(playlistPick?.track.id, fileA2)
+
+        let folderPick = store.randomTrackCandidate(
+            preferredPlaylistID: nil,
+            fallbackPlaylistID: nil,
+            folderID: folderB.id,
+            excludingTrackID: nil
+        )
+        XCTAssertEqual(folderPick?.playlist.id, playlistB.id)
+        XCTAssertEqual(folderPick?.track.id, fileB1)
+    }
 }

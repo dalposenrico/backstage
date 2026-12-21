@@ -4,6 +4,31 @@ struct PlayerBarView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var player: AudioPlayer
     @EnvironmentObject var listeningStore: ListeningStore
+    @State private var isShuffleHovered = false
+    @State private var isRandomHovered = false
+
+    private var showListeningRandomizer: Bool {
+        store.activeWorkspaceSection == .listening || store.activeListeningPlaylistID != nil
+    }
+
+    private var canPlayRandomListeningTrack: Bool {
+        listeningStore.playlists.contains { !$0.tracks.isEmpty }
+    }
+
+    private var randomButtonHelpText: String {
+        if store.activeWorkspaceSection == .listening,
+           let viewedID = store.viewedListeningPlaylistID,
+           let playlist = listeningStore.playlist(for: viewedID),
+           !playlist.tracks.isEmpty {
+            return "Play a random track from \(playlist.name)"
+        }
+        if let activeID = store.activeListeningPlaylistID,
+           let playlist = listeningStore.playlist(for: activeID),
+           !playlist.tracks.isEmpty {
+            return "Play a random track from \(playlist.name)"
+        }
+        return "Play a random track from Listening"
+    }
 
     var body: some View {
         let currentProject: Project? = player.currentTrack.flatMap { track in
@@ -59,7 +84,32 @@ struct PlayerBarView: View {
                 Spacer()
 
                 // Center: controls
-                HStack(spacing: 32) {
+                HStack(spacing: showListeningRandomizer ? 24 : 32) {
+                    if showListeningRandomizer {
+                        Button(action: store.toggleListeningShuffle) {
+                            Image(systemName: "shuffle")
+                                .font(.system(size: 13, weight: store.isListeningShuffleEnabled ? .semibold : .regular))
+                                .foregroundColor(
+                                    store.isListeningShuffleEnabled
+                                        ? .accent
+                                        : (isShuffleHovered ? .primaryText : .secondaryText)
+                                )
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    Circle()
+                                        .fill(
+                                            store.isListeningShuffleEnabled
+                                                ? Color.accent.opacity(0.16)
+                                                : (isShuffleHovered ? Color.hoverBg : Color.clear)
+                                        )
+                                )
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { isShuffleHovered = $0 }
+                        .help(store.isListeningShuffleEnabled ? "Shuffle On — tracks play in random order" : "Shuffle Off — click to randomize order")
+                    }
+
                     Button(action: store.playPrevious) {
                         Image(systemName: "backward.fill")
                             .font(.system(size: 15))
@@ -95,6 +145,30 @@ struct PlayerBarView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(player.currentTrack == nil)
+
+                    if showListeningRandomizer {
+                        Button {
+                            store.playRandomListeningTrack(from: listeningStore)
+                        } label: {
+                            Image(systemName: "die.face.5")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundColor(
+                                    !canPlayRandomListeningTrack
+                                        ? .tertiaryText
+                                        : (isRandomHovered ? .accent : .secondaryText)
+                                )
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    Circle()
+                                        .fill(isRandomHovered && canPlayRandomListeningTrack ? Color.hoverBg : Color.clear)
+                                )
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canPlayRandomListeningTrack)
+                        .onHover { isRandomHovered = $0 }
+                        .help(randomButtonHelpText)
+                    }
                 }
 
                 Spacer()

@@ -176,6 +176,12 @@ class AppStore: ObservableObject {
     @Published var isVersionsTabActive = false
     @Published var activeListeningPlaylistID: UUID?
     @Published private(set) var activeListeningQueue: [Track] = []
+    @Published var viewedListeningPlaylistID: UUID?
+    @Published var viewedListeningFolderID: UUID?
+    @Published private(set) var isListeningShuffleEnabled: Bool = UserDefaults.standard.bool(forKey: "listeningShuffleEnabled")
+    private var listeningPlaybackQueue = ListeningPlaybackQueue(
+        isShuffleEnabled: UserDefaults.standard.bool(forKey: "listeningShuffleEnabled")
+    )
     @Published var listeningNavigationRequest: ListeningNavigationRequest?
     @Published var studioHubClientSearchRequest: StudioHubClientSearchRequest?
 
@@ -1385,43 +1391,80 @@ class AppStore: ObservableObject {
 
     func playTrack(_ track: Track) {
         activeListeningPlaylistID = nil
+        listeningPlaybackQueue.clear()
         activeListeningQueue = []
         audioPlayer.play(track)
     }
 
+    private func playableTracks(in playlist: ListeningPlaylist) -> [Track] {
+        let existing = playlist.tracks.filter(\.fileExists).map { $0.asTrack() }
+        return existing.isEmpty ? playlist.tracks.map { $0.asTrack() } : existing
+    }
+
     func playListeningTrack(_ track: Track, in playlist: ListeningPlaylist) {
+        var tracks = playableTracks(in: playlist)
+        if !tracks.contains(where: { $0.id == track.id }) {
+            tracks.append(track)
+        }
         activeListeningPlaylistID = playlist.id
-        activeListeningQueue = playlist.tracks.map { $0.asTrack() }
+        listeningPlaybackQueue.selectTrack(track, in: tracks)
+        activeListeningQueue = listeningPlaybackQueue.queue
         audioPlayer.play(track)
     }
 
     func playListeningPlaylist(_ playlist: ListeningPlaylist, startAt index: Int = 0) {
-        let tracks = playlist.tracks.map { $0.asTrack() }
-        guard !tracks.isEmpty else { return }
+        let allTracks = playlist.tracks.map { $0.asTrack() }
+        guard !allTracks.isEmpty else { return }
         if activeListeningPlaylistID == playlist.id,
            let current = audioPlayer.currentTrack,
-           tracks.contains(where: { $0.id == current.id }) {
+           allTracks.contains(where: { $0.id == current.id }) {
             audioPlayer.togglePlayPause()
             return
         }
-        let clampedIndex = max(0, min(index, tracks.count - 1))
+        let tracks = playableTracks(in: playlist)
+        guard let firstTrack = listeningPlaybackQueue.startPlaylist(tracks: tracks, startAt: index) else { return }
         activeListeningPlaylistID = playlist.id
-        activeListeningQueue = tracks
-        audioPlayer.play(tracks[clampedIndex])
+        activeListeningQueue = listeningPlaybackQueue.queue
+        audioPlayer.play(firstTrack)
     }
 
     func syncListeningQueue(with playlist: ListeningPlaylist) {
         guard activeListeningPlaylistID == playlist.id else { return }
-        activeListeningQueue = playlist.tracks.map { $0.asTrack() }
+        listeningPlaybackQueue.sync(with: playableTracks(in: playlist), currentTrack: audioPlayer.currentTrack)
+        activeListeningQueue = listeningPlaybackQueue.queue
+    }
+
+    func toggleListeningShuffle() {
+        let nextValue = !isListeningShuffleEnabled
+        isListeningShuffleEnabled = nextValue
+        UserDefaults.standard.set(nextValue, forKey: "listeningShuffleEnabled")
+        listeningPlaybackQueue.setShuffleEnabled(nextValue, currentTrack: audioPlayer.currentTrack)
+        activeListeningQueue = listeningPlaybackQueue.queue
+    }
+
+    func playRandomListeningTrack(from listeningStore: ListeningStore) {
+        let targetPlaylistID = activeWorkspaceSection == .listening
+            ? (viewedListeningPlaylistID ?? activeListeningPlaylistID)
+            : (activeListeningPlaylistID ?? viewedListeningPlaylistID)
+
+        guard let pick = listeningStore.randomTrackCandidate(
+            preferredPlaylistID: targetPlaylistID,
+            fallbackPlaylistID: activeListeningPlaylistID,
+            folderID: viewedListeningFolderID,
+            excludingTrackID: audioPlayer.currentTrack?.id
+        ) else {
+            return
+        }
+        playListeningTrack(pick.track, in: pick.playlist)
     }
 
     private func playNextInListeningQueueIfPossible() {
         guard let current = audioPlayer.currentTrack,
-              let idx = activeListeningQueue.firstIndex(where: { $0.id == current.id }),
-              idx + 1 < activeListeningQueue.count else {
+              let next = listeningPlaybackQueue.nextTrack(after: current, reshuffleAtEnd: false) else {
             return
         }
-        audioPlayer.play(activeListeningQueue[idx + 1])
+        activeListeningQueue = listeningPlaybackQueue.queue
+        audioPlayer.play(next)
     }
 
     func openProjectWhenAvailable(folderURL: URL) {
@@ -1509,9 +1552,11 @@ class AppStore: ObservableObject {
     func playNext() {
         guard let current = audioPlayer.currentTrack else { return }
         if activeListeningPlaylistID != nil,
-           let idx = activeListeningQueue.firstIndex(where: { $0.id == current.id }),
-           idx + 1 < activeListeningQueue.count {
-            audioPlayer.play(activeListeningQueue[idx + 1])
+           listeningPlaybackQueue.queue.contains(where: { $0.id == current.id }) {
+            if let next = listeningPlaybackQueue.nextTrack(after: current, reshuffleAtEnd: true) {
+                activeListeningQueue = listeningPlaybackQueue.queue
+                audioPlayer.play(next)
+            }
             return
         }
         let all = filteredProjects.flatMap(\.sortedTracks)
@@ -1526,9 +1571,10 @@ class AppStore: ObservableObject {
         guard let current = audioPlayer.currentTrack else { return }
         if audioPlayer.currentTime > 3 { audioPlayer.seek(to: 0); return }
         if activeListeningPlaylistID != nil,
-           let idx = activeListeningQueue.firstIndex(where: { $0.id == current.id }),
-           idx > 0 {
-            audioPlayer.play(activeListeningQueue[idx - 1])
+           listeningPlaybackQueue.queue.contains(where: { $0.id == current.id }) {
+            if let prev = listeningPlaybackQueue.previousTrack(before: current) {
+                audioPlayer.play(prev)
+            }
             return
         }
         let all = filteredProjects.flatMap(\.sortedTracks)

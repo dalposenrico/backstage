@@ -46,9 +46,18 @@ struct ListeningView: View, Equatable {
         Group {
             if isActive {
                 content
-                    .onAppear { applyPendingNavigationRequest() }
+                    .onAppear {
+                        applyPendingNavigationRequest()
+                        syncViewedLocation()
+                    }
                     .onChange(of: store.listeningNavigationRequest) { _, _ in
                         applyPendingNavigationRequest()
+                    }
+                    .onChange(of: selectedPlaylistID) { _, _ in
+                        syncViewedLocation()
+                    }
+                    .onChange(of: currentFolderID) { _, _ in
+                        syncViewedLocation()
                     }
             } else {
                 Color.clear
@@ -746,6 +755,11 @@ struct ListeningView: View, Equatable {
               store.activeListeningPlaylistID == playlist.id,
               let current = player.currentTrack else { return false }
         return playlist.tracks.contains { $0.url == current.id }
+    }
+
+    private func syncViewedLocation() {
+        store.viewedListeningPlaylistID = selectedPlaylistID
+        store.viewedListeningFolderID = currentFolderID
     }
 
     private func navigateBack() {

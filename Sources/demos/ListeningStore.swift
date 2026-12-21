@@ -265,6 +265,65 @@ final class ListeningStore: ObservableObject {
         sortPlaylists(playlists, by: .recentlyUpdated)
     }
 
+    func playlists(insideFolderTree rootFolderID: UUID) -> [ListeningPlaylist] {
+        var visited = Set<UUID>()
+        var queue: [UUID] = [rootFolderID]
+        var collected: [ListeningPlaylist] = []
+
+        while !queue.isEmpty {
+            let currentID = queue.removeFirst()
+            guard !visited.contains(currentID) else { continue }
+            visited.insert(currentID)
+            collected.append(contentsOf: playlists.filter { $0.folderID == currentID })
+            let childFolderIDs = folders.filter { $0.parentFolderID == currentID }.map(\.id)
+            queue.append(contentsOf: childFolderIDs)
+        }
+        return collected
+    }
+
+    func randomTrackCandidate(
+        preferredPlaylistID: UUID?,
+        fallbackPlaylistID: UUID?,
+        folderID: UUID?,
+        excludingTrackID: URL?
+    ) -> (playlist: ListeningPlaylist, track: Track)? {
+        func pick(in candidatePlaylists: [ListeningPlaylist]) -> (playlist: ListeningPlaylist, track: Track)? {
+            let existingPairs: [(playlist: ListeningPlaylist, track: Track)] = candidatePlaylists.flatMap { playlist in
+                playlist.tracks.filter(\.fileExists).map { (playlist: playlist, track: $0.asTrack()) }
+            }
+            let pairs: [(playlist: ListeningPlaylist, track: Track)] = existingPairs.isEmpty
+                ? candidatePlaylists.flatMap { playlist in playlist.tracks.map { (playlist: playlist, track: $0.asTrack()) } }
+                : existingPairs
+            guard !pairs.isEmpty else { return nil }
+            if let excludingTrackID {
+                let filtered = pairs.filter { $0.track.id != excludingTrackID }
+                if let pick = filtered.randomElement() {
+                    return pick
+                }
+            }
+            return pairs.randomElement()
+        }
+
+        if let preferredPlaylistID,
+           let playlist = playlist(for: preferredPlaylistID),
+           let pick = pick(in: [playlist]) {
+            return pick
+        }
+        if let fallbackPlaylistID,
+           fallbackPlaylistID != preferredPlaylistID,
+           let playlist = playlist(for: fallbackPlaylistID),
+           let pick = pick(in: [playlist]) {
+            return pick
+        }
+        if let folderID {
+            let folderPlaylists = playlists(insideFolderTree: folderID)
+            if let pick = pick(in: folderPlaylists) {
+                return pick
+            }
+        }
+        return pick(in: playlists)
+    }
+
     func breadcrumbFolders(for folderID: UUID?) -> [ListeningFolder] {
         var chain: [ListeningFolder] = []
         var visited = Set<UUID>()
