@@ -1396,13 +1396,14 @@ class AppStore: ObservableObject {
         audioPlayer.play(track)
     }
 
-    private func playableTracks(in playlist: ListeningPlaylist) -> [Track] {
-        let existing = playlist.tracks.filter(\.fileExists).map { $0.asTrack() }
-        return existing.isEmpty ? playlist.tracks.map { $0.asTrack() } : existing
+    private func playableTracks(in playlist: ListeningPlaylist, prioritizingFavorites: Bool = false) -> [Track] {
+        let source = playlist.orderedTracks(prioritizingFavorites: prioritizingFavorites)
+        let existing = source.filter(\.fileExists).map { $0.asTrack() }
+        return existing.isEmpty ? source.map { $0.asTrack() } : existing
     }
 
-    func playListeningTrack(_ track: Track, in playlist: ListeningPlaylist) {
-        var tracks = playableTracks(in: playlist)
+    func playListeningTrack(_ track: Track, in playlist: ListeningPlaylist, prioritizingFavorites: Bool = false) {
+        var tracks = playableTracks(in: playlist, prioritizingFavorites: prioritizingFavorites)
         if !tracks.contains(where: { $0.id == track.id }) {
             tracks.append(track)
         }
@@ -1412,7 +1413,7 @@ class AppStore: ObservableObject {
         audioPlayer.play(track)
     }
 
-    func playListeningPlaylist(_ playlist: ListeningPlaylist, startAt index: Int = 0) {
+    func playListeningPlaylist(_ playlist: ListeningPlaylist, startAt index: Int = 0, prioritizingFavorites: Bool = false) {
         let allTracks = playlist.tracks.map { $0.asTrack() }
         guard !allTracks.isEmpty else { return }
         if activeListeningPlaylistID == playlist.id,
@@ -1421,7 +1422,7 @@ class AppStore: ObservableObject {
             audioPlayer.togglePlayPause()
             return
         }
-        let tracks = playableTracks(in: playlist)
+        let tracks = playableTracks(in: playlist, prioritizingFavorites: prioritizingFavorites)
         guard let firstTrack = listeningPlaybackQueue.startPlaylist(tracks: tracks, startAt: index) else { return }
         activeListeningPlaylistID = playlist.id
         activeListeningQueue = listeningPlaybackQueue.queue

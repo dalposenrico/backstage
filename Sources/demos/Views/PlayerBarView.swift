@@ -6,6 +6,7 @@ struct PlayerBarView: View {
     @EnvironmentObject var listeningStore: ListeningStore
     @State private var isShuffleHovered = false
     @State private var isRandomHovered = false
+    @State private var isFavoriteHovered = false
 
     private var showListeningRandomizer: Bool {
         store.activeWorkspaceSection == .listening || store.activeListeningPlaylistID != nil
@@ -40,6 +41,10 @@ struct PlayerBarView: View {
             listeningStore.playlist(for: $0)?.name
         }
 
+        let activeListeningTrackMatch: (playlist: ListeningPlaylist, track: ListeningTrack)? = player.currentTrack.flatMap { track in
+            listeningStore.trackMatch(forURL: track.url, preferredPlaylistID: store.activeListeningPlaylistID)
+        }
+
         return VStack(spacing: 0) {
             // Seek bar (full width, sits right on the divider)
             TimelineSeekBar(
@@ -51,24 +56,54 @@ struct PlayerBarView: View {
             )
 
             HStack(spacing: 0) {
-                // Left: track info
+                // Left: track info + favorite toggle
                 Group {
                     if let track = player.currentTrack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(track.displayName)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(.primaryText)
-                                .lineLimit(1)
-                            if let project = currentProject {
-                                Text(project.name)
-                                    .font(.system(size: 11))
-                                    .foregroundColor(.secondaryText)
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(track.displayName)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundColor(.primaryText)
                                     .lineLimit(1)
-                            } else if let playlistName = activePlaylistName {
-                                Text(playlistName)
-                                    .font(.system(size: 11))
-                                    .foregroundColor(.secondaryText)
-                                    .lineLimit(1)
+                                if let project = currentProject {
+                                    Text(project.name)
+                                        .font(.system(size: 11))
+                                        .foregroundColor(.secondaryText)
+                                        .lineLimit(1)
+                                } else if let playlistName = activePlaylistName {
+                                    Text(playlistName)
+                                        .font(.system(size: 11))
+                                        .foregroundColor(.secondaryText)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            if let match = activeListeningTrackMatch {
+                                Button {
+                                    listeningStore.toggleFavoriteTrack(match.track.id, in: match.playlist.id)
+                                } label: {
+                                    Image(systemName: match.track.isFavorite ? "star.fill" : "star")
+                                        .font(.system(size: 13, weight: match.track.isFavorite ? .semibold : .regular))
+                                        .foregroundColor(
+                                            match.track.isFavorite
+                                                ? .accent
+                                                : (isFavoriteHovered ? .primaryText : .secondaryText)
+                                        )
+                                        .frame(width: 26, height: 26)
+                                        .background(
+                                            Circle()
+                                                .fill(
+                                                    match.track.isFavorite
+                                                        ? Color.accent.opacity(0.14)
+                                                        : (isFavoriteHovered ? Color.hoverBg : Color.clear)
+                                                )
+                                        )
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .onHover { isFavoriteHovered = $0 }
+                                .help(match.track.isFavorite ? "Remove from Favorites" : "Add to Favorites")
                             }
                         }
                         .transition(.opacity)
@@ -78,7 +113,7 @@ struct PlayerBarView: View {
                             .foregroundColor(.tertiaryText)
                     }
                 }
-                .frame(width: 200, alignment: .leading)
+                .frame(width: 220, alignment: .leading)
                 .animation(.easeInOut(duration: 0.2), value: player.currentTrack?.id)
 
                 Spacer()
@@ -194,7 +229,7 @@ struct PlayerBarView: View {
                             .foregroundColor(.tertiaryText)
                     }
                 }
-                .frame(width: 200, alignment: .trailing)
+                .frame(width: 220, alignment: .trailing)
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 11)

@@ -14,6 +14,7 @@ struct ListeningPlaylistDetailView: View {
     @EnvironmentObject private var progressStore: ProjectProgressStore
 
     @State private var searchQuery = ""
+    @State private var prioritizeFavorites = false
     @State private var hoveredTrackID: UUID?
     @State private var isCoverHovered = false
     @State private var isDropTargeted = false
@@ -23,9 +24,10 @@ struct ListeningPlaylistDetailView: View {
     }
 
     private func displayedTracks(in playlist: ListeningPlaylist) -> [ListeningTrack] {
+        let baseTracks = playlist.orderedTracks(prioritizingFavorites: prioritizeFavorites)
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return playlist.tracks }
-        return playlist.tracks.filter { track in
+        guard !q.isEmpty else { return baseTracks }
+        return baseTracks.filter { track in
             if track.title.localizedCaseInsensitiveContains(q) { return true }
             if let project = listeningStore.linkedProject(for: track, in: store.projects) {
                 return project.name.localizedCaseInsensitiveContains(q)
@@ -128,8 +130,47 @@ struct ListeningPlaylistDetailView: View {
 
                             Spacer()
 
+                            let favoriteCount = playlist.favoriteCount
                             Button {
-                                store.playListeningPlaylist(playlist)
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    prioritizeFavorites.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: prioritizeFavorites ? "star.fill" : "star")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                    Text("Favorites")
+                                        .font(.system(size: 12, weight: .semibold))
+                                    if favoriteCount > 0 {
+                                        Text("\(favoriteCount)")
+                                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(
+                                                Capsule()
+                                                    .fill(prioritizeFavorites ? Color.accent.opacity(0.24) : Color.white.opacity(0.08))
+                                            )
+                                    }
+                                }
+                                .foregroundColor(prioritizeFavorites ? .accent : .secondaryText)
+                                .padding(.horizontal, 12)
+                                .frame(height: 34)
+                                .background(
+                                    Capsule()
+                                        .fill(prioritizeFavorites ? Color.accent.opacity(0.14) : Color.elevatedBg)
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .stroke(prioritizeFavorites ? Color.accent.opacity(0.55) : Color.subtleBorder, lineWidth: 0.8)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(playlist.tracks.isEmpty)
+                            .opacity(playlist.tracks.isEmpty ? 0.35 : 1)
+                            .help(prioritizeFavorites ? "Showing favorites first — click to restore playlist order" : "Put favorite tracks on top and grey out the rest")
+
+                            Button {
+                                store.playListeningPlaylist(playlist, prioritizingFavorites: prioritizeFavorites)
                             } label: {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -216,7 +257,26 @@ struct ListeningPlaylistDetailView: View {
                             )
                         } else {
                             LazyVStack(spacing: 3) {
+                                let hasFavorites = filtered.contains(where: \.isFavorite)
+                                let firstOtherID = filtered.first(where: { !$0.isFavorite })?.id
+
                                 ForEach(Array(filtered.enumerated()), id: \.element.id) { displayIndex, track in
+                                    if prioritizeFavorites && hasFavorites && track.id == firstOtherID {
+                                        HStack(spacing: 8) {
+                                            Rectangle()
+                                                .fill(Color.divider.opacity(0.6))
+                                                .frame(height: 1)
+                                            Text("Other tracks")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundColor(.tertiaryText)
+                                            Rectangle()
+                                                .fill(Color.divider.opacity(0.6))
+                                                .frame(height: 1)
+                                        }
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                    }
+
                                     let originalIndex = playlist.tracks.firstIndex(where: { $0.id == track.id }) ?? displayIndex
                                     trackRow(
                                         playlist: playlist,
@@ -226,6 +286,7 @@ struct ListeningPlaylistDetailView: View {
                                     )
                                 }
                             }
+                            .animation(.easeInOut(duration: 0.2), value: prioritizeFavorites)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -248,6 +309,7 @@ struct ListeningPlaylistDetailView: View {
     ) -> some View {
         let isCurrent = player.currentTrack?.id == track.url
         let isHovered = hoveredTrackID == track.id
+        let isDimmed = prioritizeFavorites && !track.isFavorite
         let linkedProject = listeningStore.linkedProject(for: track, in: store.projects)
         let effectiveDuration = isCurrent && player.duration > 0 ? player.duration : track.cachedDuration
 
@@ -342,6 +404,20 @@ struct ListeningPlaylistDetailView: View {
                     .foregroundColor(.tertiaryText)
             }
 
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    listeningStore.toggleFavoriteTrack(track.id, in: playlist.id)
+                }
+            } label: {
+                Image(systemName: track.isFavorite ? "star.fill" : "star")
+                    .font(.system(size: 13))
+                    .foregroundColor(track.isFavorite ? .accent : (isHovered ? .secondaryText : .tertiaryText))
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(track.isFavorite ? "Remove from Favorites" : "Add to Favorites")
+
             // Explicit info button so inspecting an export's connected project is 1-click obvious
             Button {
                 onInspectTrack(playlist, track)
@@ -370,6 +446,7 @@ struct ListeningPlaylistDetailView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+        .opacity(isDimmed ? (isHovered ? 0.68 : 0.38) : 1.0)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(isCurrent ? Color.accent.opacity(0.08) : (isHovered ? Color.hoverBg.opacity(0.85) : Color.clear))
@@ -398,6 +475,12 @@ struct ListeningPlaylistDetailView: View {
             toggleTrackPlayback(track: track, in: playlist)
         }
         .disabled(!track.fileExists)
+
+        Button(track.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                listeningStore.toggleFavoriteTrack(track.id, in: playlist.id)
+            }
+        }
 
         Button("Track & Project Details…") {
             onInspectTrack(playlist, track)
@@ -454,7 +537,7 @@ struct ListeningPlaylistDetailView: View {
         if player.currentTrack?.id == track.url {
             player.togglePlayPause()
         } else {
-            store.playListeningTrack(track.asTrack(), in: playlist)
+            store.playListeningTrack(track.asTrack(), in: playlist, prioritizingFavorites: prioritizeFavorites)
         }
     }
 

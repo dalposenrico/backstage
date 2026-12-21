@@ -210,4 +210,71 @@ final class ListeningStoreTests: XCTestCase {
         XCTAssertEqual(folderPick?.playlist.id, playlistB.id)
         XCTAssertEqual(folderPick?.track.id, fileB1)
     }
+
+    func testFavoriteTogglePersistsAndReordersFavoritesFirst() throws {
+        let store = makeStore()
+        let file1 = tempDir.appendingPathComponent("one.wav")
+        let file2 = tempDir.appendingPathComponent("two.wav")
+        let file3 = tempDir.appendingPathComponent("three.wav")
+        let file4 = tempDir.appendingPathComponent("four.wav")
+        try Data("1".utf8).write(to: file1)
+        try Data("2".utf8).write(to: file2)
+        try Data("3".utf8).write(to: file3)
+        try Data("4".utf8).write(to: file4)
+
+        let playlist = store.createPlaylist(name: "Fav Test")
+        let added = store.addAudioFiles([file1, file2, file3, file4], projects: [], to: playlist.id)
+        XCTAssertEqual(added.count, 4)
+
+        store.toggleFavoriteTrack(added[1].id, in: playlist.id)
+        store.toggleFavoriteTrack(added[3].id, in: playlist.id)
+
+        let reloaded = makeStore()
+        let updatedPlaylist = try XCTUnwrap(reloaded.playlist(for: playlist.id))
+        XCTAssertEqual(updatedPlaylist.favoriteCount, 2)
+        XCTAssertEqual(
+            updatedPlaylist.orderedTracks(prioritizingFavorites: false).map(\.id),
+            [added[0].id, added[1].id, added[2].id, added[3].id]
+        )
+        XCTAssertEqual(
+            updatedPlaylist.orderedTracks(prioritizingFavorites: true).map(\.id),
+            [added[1].id, added[3].id, added[0].id, added[2].id]
+        )
+
+        let match = reloaded.trackMatch(forURL: file2, preferredPlaylistID: playlist.id)
+        XCTAssertEqual(match?.track.id, added[1].id)
+        XCTAssertEqual(match?.track.isFavorite, true)
+    }
+
+    func testLegacyTrackJSONDecodesWithoutIsFavoriteField() throws {
+        let legacyJSON = """
+        {
+          "folders": [],
+          "playlists": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "Legacy",
+              "subtitle": "",
+              "isPinned": false,
+              "cover": { "gradientID": "obsidian", "cropPosition": "center" },
+              "tracks": [
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "filePath": "/tmp/legacy.wav",
+                  "notes": "Old note"
+                }
+              ],
+              "createdAt": 0,
+              "updatedAt": 0
+            }
+          ]
+        }
+        """
+        try Data(legacyJSON.utf8).write(to: storageURL)
+
+        let store = makeStore()
+        let track = try XCTUnwrap(store.playlists.first?.tracks.first)
+        XCTAssertFalse(track.isFavorite)
+        XCTAssertEqual(track.notes, "Old note")
+    }
 }

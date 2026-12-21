@@ -87,7 +87,13 @@ struct ListeningTrack: Identifiable, Codable, Hashable {
     var customBpm: Double?
     var customKey: String?
     var cachedDuration: TimeInterval?
+    var isFavorite: Bool
     var addedAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case id, filePath, customTitle, linkedProjectPath, notes
+        case customBpm, customKey, cachedDuration, isFavorite, addedAt
+    }
 
     init(
         id: UUID = UUID(),
@@ -98,6 +104,7 @@ struct ListeningTrack: Identifiable, Codable, Hashable {
         customBpm: Double? = nil,
         customKey: String? = nil,
         cachedDuration: TimeInterval? = nil,
+        isFavorite: Bool = false,
         addedAt: Date = Date()
     ) {
         self.id = id
@@ -108,7 +115,22 @@ struct ListeningTrack: Identifiable, Codable, Hashable {
         self.customBpm = customBpm
         self.customKey = customKey
         self.cachedDuration = cachedDuration
+        self.isFavorite = isFavorite
         self.addedAt = addedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        filePath = try container.decode(String.self, forKey: .filePath)
+        customTitle = try container.decodeIfPresent(String.self, forKey: .customTitle)
+        linkedProjectPath = try container.decodeIfPresent(String.self, forKey: .linkedProjectPath)
+        notes = try container.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        customBpm = try container.decodeIfPresent(Double.self, forKey: .customBpm)
+        customKey = try container.decodeIfPresent(String.self, forKey: .customKey)
+        cachedDuration = try container.decodeIfPresent(TimeInterval.self, forKey: .cachedDuration)
+        isFavorite = try container.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
+        addedAt = try container.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date()
     }
 
     var url: URL {
@@ -184,6 +206,15 @@ struct ListeningPlaylist: Identifiable, Codable, Hashable {
 
     var totalDuration: TimeInterval {
         tracks.compactMap(\.cachedDuration).reduce(0, +)
+    }
+
+    var favoriteCount: Int {
+        tracks.filter(\.isFavorite).count
+    }
+
+    func orderedTracks(prioritizingFavorites: Bool) -> [ListeningTrack] {
+        guard prioritizingFavorites else { return tracks }
+        return tracks.filter(\.isFavorite) + tracks.filter { !$0.isFavorite }
     }
 }
 
@@ -410,6 +441,25 @@ final class ListeningStore: ObservableObject {
         return playlists.first { playlist in
             playlist.tracks.contains { URL(fileURLWithPath: $0.filePath).standardizedFileURL.path == standardized }
         }
+    }
+
+    func trackMatch(forURL url: URL, preferredPlaylistID: UUID? = nil) -> (playlist: ListeningPlaylist, track: ListeningTrack)? {
+        let standardized = url.standardizedFileURL.path
+        if let preferredPlaylistID,
+           let playlist = playlist(for: preferredPlaylistID),
+           let track = playlist.tracks.first(where: {
+               URL(fileURLWithPath: $0.filePath).standardizedFileURL.path == standardized
+           }) {
+            return (playlist: playlist, track: track)
+        }
+        for playlist in playlists {
+            if let track = playlist.tracks.first(where: {
+                URL(fileURLWithPath: $0.filePath).standardizedFileURL.path == standardized
+            }) {
+                return (playlist: playlist, track: track)
+            }
+        }
+        return nil
     }
 
     static func matchingProject(forFileURL url: URL, in projects: [Project]) -> Project? {
@@ -714,6 +764,14 @@ final class ListeningStore: ObservableObject {
         guard let idx = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
         playlists[idx].tracks.move(fromOffsets: fromOffsets, toOffset: toOffset)
         playlists[idx].updatedAt = Date()
+        persist()
+    }
+
+    func toggleFavoriteTrack(_ trackID: UUID, in playlistID: UUID) {
+        guard let pIdx = playlists.firstIndex(where: { $0.id == playlistID }),
+              let tIdx = playlists[pIdx].tracks.firstIndex(where: { $0.id == trackID }) else { return }
+        playlists[pIdx].tracks[tIdx].isFavorite.toggle()
+        playlists[pIdx].updatedAt = Date()
         persist()
     }
 

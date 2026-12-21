@@ -104,6 +104,20 @@ struct ListeningTrackDetailsSheet: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
+                Button {
+                    listeningStore.toggleFavoriteTrack(track.id, in: playlist.id)
+                } label: {
+                    Image(systemName: track.isFavorite ? "star.fill" : "star")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(track.isFavorite ? .accent : .secondaryText)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            (track.isFavorite ? Color.accent.opacity(0.16) : Color.white.opacity(0.08)),
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(track.isFavorite ? "Remove from Favorites" : "Add to Favorites")
             }
             .padding(16)
 
