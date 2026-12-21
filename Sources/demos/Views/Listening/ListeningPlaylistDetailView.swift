@@ -16,6 +16,8 @@ struct ListeningPlaylistDetailView: View {
     @State private var searchQuery = ""
     @State private var prioritizeFavorites = false
     @State private var hoveredTrackID: UUID?
+    @State private var draggingTrackID: UUID?
+    @State private var dropTargetTrackID: UUID?
     @State private var isCoverHovered = false
     @State private var isDropTargeted = false
 
@@ -278,15 +280,20 @@ struct ListeningPlaylistDetailView: View {
                                     }
 
                                     let originalIndex = playlist.tracks.firstIndex(where: { $0.id == track.id }) ?? displayIndex
-                                    trackRow(
+                                    draggableTrackRow(
                                         playlist: playlist,
                                         track: track,
                                         number: originalIndex + 1,
-                                        originalIndex: originalIndex
+                                        originalIndex: originalIndex,
+                                        displayedTracks: filtered
                                     )
                                 }
                             }
                             .animation(.easeInOut(duration: 0.2), value: prioritizeFavorites)
+                            .onChange(of: prioritizeFavorites) { _, _ in
+                                draggingTrackID = nil
+                                dropTargetTrackID = nil
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -301,19 +308,91 @@ struct ListeningPlaylistDetailView: View {
     }
 
     @ViewBuilder
+    private func draggableTrackRow(
+        playlist: ListeningPlaylist,
+        track: ListeningTrack,
+        number: Int,
+        originalIndex: Int,
+        displayedTracks: [ListeningTrack]
+    ) -> some View {
+        let canReorder = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (!prioritizeFavorites || track.isFavorite)
+        let row = trackRow(
+            playlist: playlist,
+            track: track,
+            number: number,
+            originalIndex: originalIndex,
+            displayedTracks: displayedTracks
+        )
+
+        if canReorder {
+            row
+                .onDrag {
+                    draggingTrackID = track.id
+                    return NSItemProvider(object: "listening-track:\(track.id.uuidString)" as NSString)
+                }
+                .onDrop(
+                    of: [.text],
+                    delegate: ListeningTrackDropDelegate(
+                        targetTrack: track,
+                        prioritizeFavorites: prioritizeFavorites,
+                        draggingTrackID: $draggingTrackID,
+                        dropTargetTrackID: $dropTargetTrackID,
+                        canAcceptDrop: { sourceID in
+                            playlist.tracks.contains { $0.id == sourceID && (!prioritizeFavorites || $0.isFavorite) }
+                        },
+                        onReorder: { sourceID, targetID in
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                if prioritizeFavorites {
+                                    listeningStore.moveFavoriteTrack(in: playlist.id, sourceTrackID: sourceID, targetTrackID: targetID)
+                                } else {
+                                    listeningStore.moveTrack(in: playlist.id, sourceTrackID: sourceID, targetTrackID: targetID)
+                                }
+                            }
+                            if let updated = listeningStore.playlist(for: playlist.id) {
+                                store.syncListeningQueue(with: updated, prioritizingFavorites: prioritizeFavorites)
+                            }
+                        }
+                    )
+                )
+        } else {
+            row
+        }
+    }
+
+    @ViewBuilder
     private func trackRow(
         playlist: ListeningPlaylist,
         track: ListeningTrack,
         number: Int,
-        originalIndex: Int
+        originalIndex: Int,
+        displayedTracks: [ListeningTrack]
     ) -> some View {
         let isCurrent = player.currentTrack?.id == track.url
         let isHovered = hoveredTrackID == track.id
         let isDimmed = prioritizeFavorites && !track.isFavorite
         let linkedProject = listeningStore.linkedProject(for: track, in: store.projects)
         let effectiveDuration = isCurrent && player.duration > 0 ? player.duration : track.cachedDuration
+        let dropEdge: VerticalEdge? = {
+            guard let draggingTrackID,
+                  dropTargetTrackID == track.id,
+                  draggingTrackID != track.id,
+                  let dragIdx = displayedTracks.firstIndex(where: { $0.id == draggingTrackID }),
+                  let targetIdx = displayedTracks.firstIndex(where: { $0.id == track.id }) else {
+                return nil
+            }
+            return dragIdx < targetIdx ? .bottom : .top
+        }()
 
         HStack(spacing: 14) {
+            if prioritizeFavorites && track.isFavorite {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(isHovered ? .secondaryText : .tertiaryText.opacity(0.75))
+                    .frame(width: 14)
+                    .help("Drag to reorder favorites")
+            }
+
             // Track index / play indicator
             Button {
                 toggleTrackPlayback(track: track, in: playlist)
@@ -451,6 +530,22 @@ struct ListeningPlaylistDetailView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(isCurrent ? Color.accent.opacity(0.08) : (isHovered ? Color.hoverBg.opacity(0.85) : Color.clear))
         )
+        .overlay(alignment: .top) {
+            if dropEdge == .top {
+                Capsule()
+                    .fill(Color.accent)
+                    .frame(height: 2)
+                    .padding(.horizontal, 10)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if dropEdge == .bottom {
+                Capsule()
+                    .fill(Color.accent)
+                    .frame(height: 2)
+                    .padding(.horizontal, 10)
+            }
+        }
         .contentShape(Rectangle())
         .onHover { isHovered in
             hoveredTrackID = isHovered ? track.id : (hoveredTrackID == track.id ? nil : hoveredTrackID)
@@ -502,19 +597,49 @@ struct ListeningPlaylistDetailView: View {
             FinderPresenter.reveal(track.url)
         }
 
-        if originalIndex > 0 {
-            Button("Move Up") {
-                listeningStore.moveTrack(in: playlist.id, from: originalIndex, to: originalIndex - 1)
-                if let updated = listeningStore.playlist(for: playlist.id) {
-                    store.syncListeningQueue(with: updated)
+        if prioritizeFavorites {
+            if track.isFavorite {
+                let favoriteTracks = playlist.tracks.filter(\.isFavorite)
+                if let favIndex = favoriteTracks.firstIndex(where: { $0.id == track.id }) {
+                    if favIndex > 0 {
+                        Button("Move Up") {
+                            let previousFavorite = favoriteTracks[favIndex - 1]
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                listeningStore.moveFavoriteTrack(in: playlist.id, sourceTrackID: track.id, targetTrackID: previousFavorite.id)
+                            }
+                            if let updated = listeningStore.playlist(for: playlist.id) {
+                                store.syncListeningQueue(with: updated, prioritizingFavorites: true)
+                            }
+                        }
+                    }
+                    if favIndex + 1 < favoriteTracks.count {
+                        Button("Move Down") {
+                            let nextFavorite = favoriteTracks[favIndex + 1]
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                listeningStore.moveFavoriteTrack(in: playlist.id, sourceTrackID: track.id, targetTrackID: nextFavorite.id)
+                            }
+                            if let updated = listeningStore.playlist(for: playlist.id) {
+                                store.syncListeningQueue(with: updated, prioritizingFavorites: true)
+                            }
+                        }
+                    }
                 }
             }
-        }
-        if originalIndex + 1 < playlist.tracks.count {
-            Button("Move Down") {
-                listeningStore.moveTrack(in: playlist.id, from: originalIndex, to: originalIndex + 2)
-                if let updated = listeningStore.playlist(for: playlist.id) {
-                    store.syncListeningQueue(with: updated)
+        } else {
+            if originalIndex > 0 {
+                Button("Move Up") {
+                    listeningStore.moveTrack(in: playlist.id, from: originalIndex, to: originalIndex - 1)
+                    if let updated = listeningStore.playlist(for: playlist.id) {
+                        store.syncListeningQueue(with: updated)
+                    }
+                }
+            }
+            if originalIndex + 1 < playlist.tracks.count {
+                Button("Move Down") {
+                    listeningStore.moveTrack(in: playlist.id, from: originalIndex, to: originalIndex + 2)
+                    if let updated = listeningStore.playlist(for: playlist.id) {
+                        store.syncListeningQueue(with: updated)
+                    }
                 }
             }
         }
@@ -524,7 +649,7 @@ struct ListeningPlaylistDetailView: View {
         Button("Remove from Playlist", role: .destructive) {
             listeningStore.removeTrack(track.id, from: playlist.id)
             if let updated = listeningStore.playlist(for: playlist.id) {
-                store.syncListeningQueue(with: updated)
+                store.syncListeningQueue(with: updated, prioritizingFavorites: prioritizeFavorites)
             }
         }
     }
@@ -570,6 +695,51 @@ struct ListeningPlaylistDetailView: View {
                 }
             }
         }
+        return true
+    }
+}
+
+private struct ListeningTrackDropDelegate: DropDelegate {
+    let targetTrack: ListeningTrack
+    let prioritizeFavorites: Bool
+    @Binding var draggingTrackID: UUID?
+    @Binding var dropTargetTrackID: UUID?
+    let canAcceptDrop: (UUID) -> Bool
+    let onReorder: (UUID, UUID) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool {
+        guard let draggingTrackID, canAcceptDrop(draggingTrackID) else { return false }
+        if prioritizeFavorites && !targetTrack.isFavorite { return false }
+        return true
+    }
+
+    func dropEntered(info: DropInfo) {
+        guard validateDrop(info: info), draggingTrackID != targetTrack.id else { return }
+        dropTargetTrackID = targetTrack.id
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        guard validateDrop(info: info) else {
+            return DropProposal(operation: .forbidden)
+        }
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if dropTargetTrackID == targetTrack.id {
+            dropTargetTrackID = nil
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer {
+            draggingTrackID = nil
+            dropTargetTrackID = nil
+        }
+        guard let sourceID = draggingTrackID, validateDrop(info: info), sourceID != targetTrack.id else {
+            return false
+        }
+        onReorder(sourceID, targetTrack.id)
         return true
     }
 }

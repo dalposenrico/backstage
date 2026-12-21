@@ -1429,9 +1429,12 @@ class AppStore: ObservableObject {
         audioPlayer.play(firstTrack)
     }
 
-    func syncListeningQueue(with playlist: ListeningPlaylist) {
+    func syncListeningQueue(with playlist: ListeningPlaylist, prioritizingFavorites: Bool = false) {
         guard activeListeningPlaylistID == playlist.id else { return }
-        listeningPlaybackQueue.sync(with: playableTracks(in: playlist), currentTrack: audioPlayer.currentTrack)
+        listeningPlaybackQueue.sync(
+            with: playableTracks(in: playlist, prioritizingFavorites: prioritizingFavorites),
+            currentTrack: audioPlayer.currentTrack
+        )
         activeListeningQueue = listeningPlaybackQueue.queue
     }
 

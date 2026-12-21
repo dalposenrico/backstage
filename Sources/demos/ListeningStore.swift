@@ -767,6 +767,35 @@ final class ListeningStore: ObservableObject {
         persist()
     }
 
+    func moveTrack(in playlistID: UUID, sourceTrackID: UUID, targetTrackID: UUID) {
+        guard let pIdx = playlists.firstIndex(where: { $0.id == playlistID }),
+              let sourceIdx = playlists[pIdx].tracks.firstIndex(where: { $0.id == sourceTrackID }),
+              let targetIdx = playlists[pIdx].tracks.firstIndex(where: { $0.id == targetTrackID }),
+              sourceIdx != targetIdx else { return }
+        let item = playlists[pIdx].tracks.remove(at: sourceIdx)
+        playlists[pIdx].tracks.insert(item, at: targetIdx)
+        playlists[pIdx].updatedAt = Date()
+        persist()
+    }
+
+    /// Reorders favorite tracks relative to one another while keeping non-favorites in their slots.
+    func moveFavoriteTrack(in playlistID: UUID, sourceTrackID: UUID, targetTrackID: UUID) {
+        guard let pIdx = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        let favoriteIndices = playlists[pIdx].tracks.indices.filter { playlists[pIdx].tracks[$0].isFavorite }
+        var favoriteTracks = favoriteIndices.map { playlists[pIdx].tracks[$0] }
+        guard let sourceFavIdx = favoriteTracks.firstIndex(where: { $0.id == sourceTrackID }),
+              let targetFavIdx = favoriteTracks.firstIndex(where: { $0.id == targetTrackID }),
+              sourceFavIdx != targetFavIdx else { return }
+
+        let moved = favoriteTracks.remove(at: sourceFavIdx)
+        favoriteTracks.insert(moved, at: targetFavIdx)
+        for (offset, originalIdx) in favoriteIndices.enumerated() {
+            playlists[pIdx].tracks[originalIdx] = favoriteTracks[offset]
+        }
+        playlists[pIdx].updatedAt = Date()
+        persist()
+    }
+
     func toggleFavoriteTrack(_ trackID: UUID, in playlistID: UUID) {
         guard let pIdx = playlists.firstIndex(where: { $0.id == playlistID }),
               let tIdx = playlists[pIdx].tracks.firstIndex(where: { $0.id == trackID }) else { return }

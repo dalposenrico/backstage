@@ -277,4 +277,39 @@ final class ListeningStoreTests: XCTestCase {
         XCTAssertFalse(track.isFavorite)
         XCTAssertEqual(track.notes, "Old note")
     }
+
+    func testMoveFavoriteTrackReordersFavoritesWithoutMovingNonFavorites() throws {
+        let store = makeStore()
+        let files = (0..<5).map { tempDir.appendingPathComponent("t\($0).wav") }
+        for (i, url) in files.enumerated() {
+            try Data("track-\(i)".utf8).write(to: url)
+        }
+
+        let playlist = store.createPlaylist(name: "Reorder Favs")
+        let added = store.addAudioFiles(files, projects: [], to: playlist.id)
+        // Mark tracks 1, 3, 4 as favorites; 0 and 2 remain non-favorites
+        store.toggleFavoriteTrack(added[1].id, in: playlist.id)
+        store.toggleFavoriteTrack(added[3].id, in: playlist.id)
+        store.toggleFavoriteTrack(added[4].id, in: playlist.id)
+
+        // Move favorite #4 before favorite #1
+        store.moveFavoriteTrack(in: playlist.id, sourceTrackID: added[4].id, targetTrackID: added[1].id)
+        let afterMoveUp = try XCTUnwrap(store.playlist(for: playlist.id))
+        XCTAssertEqual(
+            afterMoveUp.tracks.map(\.id),
+            [added[0].id, added[4].id, added[2].id, added[1].id, added[3].id]
+        )
+        XCTAssertEqual(
+            afterMoveUp.orderedTracks(prioritizingFavorites: true).map(\.id),
+            [added[4].id, added[1].id, added[3].id, added[0].id, added[2].id]
+        )
+
+        // Move favorite #4 after favorite #3
+        store.moveFavoriteTrack(in: playlist.id, sourceTrackID: added[4].id, targetTrackID: added[3].id)
+        let afterMoveDown = try XCTUnwrap(store.playlist(for: playlist.id))
+        XCTAssertEqual(
+            afterMoveDown.orderedTracks(prioritizingFavorites: true).map(\.id),
+            [added[1].id, added[3].id, added[4].id, added[0].id, added[2].id]
+        )
+    }
 }
