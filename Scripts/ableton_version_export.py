@@ -346,6 +346,8 @@ def get_active_project_path(target_version_prefix: str | None = None, target_app
             f.seek(max(0, file_size - bytes_to_read))
             content = f.read().decode("utf-8", errors="ignore")
 
+        lines = content.splitlines()
+        has_exchange_markers = "Default App: End ExchangeDocument" in content
         template_marker = "TryToLoadTemplate:"
         doc_markers = [
             ': info: Loading document "',
@@ -355,11 +357,18 @@ def get_active_project_path(target_version_prefix: str | None = None, target_app
             ': info: Document "',
         ]
 
-        for line in content.splitlines():
+        for idx, line in enumerate(lines):
             if template_marker in line:
                 is_template = True
             for marker in doc_markers:
                 if marker in line:
+                    # Dragging/importing an .als into an already-open set logs "Loading document"
+                    # without a preceding "Default App: End ExchangeDocument". Ignore those so
+                    # imports never replace the active Live Set.
+                    if has_exchange_markers and "Loading document" in marker:
+                        prev_window = lines[max(0, idx - 5):idx]
+                        if not any("Default App: End ExchangeDocument" in p for p in prev_window):
+                            break
                     start = line.find(marker) + len(marker)
                     end = line.find('"', start)
                     if end != -1:
@@ -389,6 +398,14 @@ def get_active_project_path(target_version_prefix: str | None = None, target_app
                 cand = p / f"{project_name}.als"
                 if cand.exists() and not is_template_path(cand):
                     return cand, False
+            if (
+                last_doc
+                and not is_template
+                and last_doc.exists()
+                and not is_template_path(last_doc)
+                and last_doc.parent.resolve() == p.resolve()
+            ):
+                return last_doc, False
             als_files = [f for f in p.glob("*.als") if not is_template_path(f)]
             if als_files:
                 als_files.sort(key=lambda f: f.stat().st_mtime, reverse=True)

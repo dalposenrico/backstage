@@ -265,7 +265,12 @@ final class GlobalHotkeyManager: ObservableObject {
         if let preferredApp = AbletonAppDetector.selectedAppURL() {
             scriptArgs.append(contentsOf: ["--app-path", preferredApp.path])
         }
-        if let activeProjectURL = AppStore.shared?.currentOpenProjectURL {
+        if let openVersionURL = AppStore.shared?.currentOpenVersionURL,
+           FileManager.default.fileExists(atPath: openVersionURL.path),
+           !openVersionURL.path.localizedCaseInsensitiveContains("/BaseFiles/"),
+           !openVersionURL.path.localizedCaseInsensitiveContains("/Preferences/Ableton/") {
+            scriptArgs.append(contentsOf: ["--project-path", openVersionURL.standardizedFileURL.path])
+        } else if let activeProjectURL = AppStore.shared?.currentOpenProjectURL {
             scriptArgs.append(contentsOf: ["--project-path", activeProjectURL.standardizedFileURL.path])
         }
         process.arguments = scriptArgs
