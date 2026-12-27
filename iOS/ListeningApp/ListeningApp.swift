@@ -60,8 +60,15 @@ struct ListeningApp: App {
                 }
         }
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .background, notificationManager.isEnabled, authClient.isConnected {
+            if newPhase == .background, authClient.isConnected {
                 NotificationManager.scheduleBackgroundRefresh()
+            } else if newPhase == .active, authClient.isConnected {
+                NotificationManager.scheduleBackgroundRefresh()
+                Task {
+                    await syncService.syncIfStale {
+                        libraryStore.reload()
+                    }
+                }
             }
         }
         .backgroundTask(.appRefresh(NotificationManager.refreshTaskIdentifier)) {
@@ -71,7 +78,7 @@ struct ListeningApp: App {
 
     @MainActor
     private func handleBackgroundRefresh() async {
-        if notificationManager.isEnabled && authClient.isConnected {
+        if authClient.isConnected {
             NotificationManager.scheduleBackgroundRefresh()
             await syncService.sync(isBackground: true) {
                 libraryStore.reload()

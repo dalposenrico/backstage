@@ -150,6 +150,18 @@ final class DropboxSyncService: ObservableObject {
         return trimmed.hasPrefix("/") ? trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/")).prepended("/") : "/\(trimmed)"
     }
 
+    private var lastAutoCheckAt: Date?
+
+    /// Automatically checks Dropbox on foreground activation (throttled to once per 60s).
+    func syncIfStale(minInterval: TimeInterval = 60, onComplete: @escaping @MainActor () -> Void) async {
+        guard !isSyncing else { return }
+        if let lastAutoCheckAt, Date().timeIntervalSince(lastAutoCheckAt) < minInterval {
+            return
+        }
+        lastAutoCheckAt = Date()
+        await sync(isBackground: false, onComplete: onComplete)
+    }
+
     /// Checks Dropbox manifest, then hands off all file downloads to iOS's background
     /// `URLSession` daemon so downloads finish even if the screen locks or you switch apps.
     func sync(isBackground: Bool = false, onComplete: @escaping @MainActor () -> Void) async {
