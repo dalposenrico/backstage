@@ -145,4 +145,45 @@ final class ListeningSyncExporterTests: XCTestCase {
         let resolved = ListeningSyncStore.defaultDropboxAppFolderURL(dropboxRoot: fakeDropbox)
         XCTAssertEqual(resolved.path, fakeDropbox.appendingPathComponent("Applicazioni/Goodvibrations App").path)
     }
+
+    func testExportProgressCallbackReportsCompletion() throws {
+        let wavURL = sourceDir.appendingPathComponent("progress.wav")
+        try Data(repeating: 0x41, count: 1024).write(to: wavURL)
+        let playlist = ListeningPlaylist(name: "P", tracks: [ListeningTrack(filePath: wavURL.path)])
+
+        let recorder = ProgressRecorder()
+        _ = try ListeningSyncExporter.export(
+            folders: [],
+            playlists: [ListeningSyncPlaylistInput(playlist: playlist, artworkSourceURL: nil, resolvedTrackMeta: [:])],
+            to: syncDir,
+            onProgress: { recorder.record($0) }
+        )
+
+        let last = recorder.last
+        XCTAssertEqual(last?.percent, 100)
+        XCTAssertEqual(last?.completedFiles, 1)
+        XCTAssertEqual(last?.totalFiles, 1)
+    }
+
+    func testInspectCloudUploadStatusReturnsNilForLocalDirectory() throws {
+        try Data("{}".utf8).write(to: sourceDir.appendingPathComponent(ListeningSyncManifest.manifestFilename))
+        XCTAssertNil(ListeningSyncExporter.inspectCloudUploadStatus(in: sourceDir))
+    }
+}
+
+private final class ProgressRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [ListeningExportProgress] = []
+
+    func record(_ progress: ListeningExportProgress) {
+        lock.lock()
+        items.append(progress)
+        lock.unlock()
+    }
+
+    var last: ListeningExportProgress? {
+        lock.lock()
+        defer { lock.unlock() }
+        return items.last
+    }
 }

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct SyncSettingsSheet: View {
     @EnvironmentObject private var libraryStore: LibraryStore
     @EnvironmentObject private var authClient: DropboxAuthClient
+    @EnvironmentObject private var notificationManager: NotificationManager
     @EnvironmentObject private var syncService: DropboxSyncService
     @Environment(\.dismiss) private var dismiss
 
@@ -64,12 +65,27 @@ struct SyncSettingsSheet: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    if syncService.isSyncing && syncService.progress > 0 {
-                        ProgressView(value: syncService.progress)
-                            .tint(Color.gvAccent)
-                    }
-
-                    if !syncService.statusMessage.isEmpty {
+                    if syncService.isSyncing {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(syncService.statusMessage.isEmpty ? "Syncing…" : syncService.statusMessage)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("\(syncService.progressPercent)%")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(Color.gvAccent)
+                            }
+                            ProgressView(value: syncService.progress)
+                                .tint(Color.gvAccent)
+                            if let bytes = syncService.formattedProgressBytes {
+                                Text(bytes)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } else if !syncService.statusMessage.isEmpty {
                         Text(syncService.statusMessage)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -77,6 +93,21 @@ struct SyncSettingsSheet: View {
 
                     if let error = authError ?? syncService.lastError {
                         Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+
+                Section("Notifiche") {
+                    Toggle("Avvisami quando droppa una traccia", isOn: $notificationManager.isEnabled)
+                        .tint(Color.gvAccent)
+
+                    Text("Controlla Dropbox in background (gratis, deciso da iOS quando è in Wi-Fi o carica) e ti manda una notifica quando arrivano nuove tracce.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if notificationManager.isEnabled && notificationManager.authorizationStatus == .denied {
+                        Text("Notifiche bloccate in iOS: attivale in Impostazioni → Notifiche → goodvibrations.")
                             .font(.caption)
                             .foregroundStyle(.orange)
                     }

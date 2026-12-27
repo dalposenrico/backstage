@@ -19,6 +19,7 @@
 		AA0000100000000000000001 /* PlayerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000100000000000000001 /* PlayerViews.swift */; };
 		AA0000110000000000000001 /* SyncSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000110000000000000001 /* SyncSettingsSheet.swift */; };
 		AA0000120000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000120000000000000001 /* Assets.xcassets */; };
+		AA0000130000000000000001 /* NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000140000000000000001 /* NotificationManager.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -36,6 +37,7 @@
 		BB0000110000000000000001 /* SyncSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncSettingsSheet.swift; sourceTree = "<group>"; };
 		BB0000120000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB0000130000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000140000000000000001 /* NotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationManager.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -67,6 +69,7 @@
 				BB0000050000000000000001 /* DropboxSyncService.swift */,
 				BB0000060000000000000001 /* LibraryStore.swift */,
 				BB0000070000000000000001 /* AudioPlayerController.swift */,
+				BB0000140000000000000001 /* NotificationManager.swift */,
 				EE0000030000000000000001 /* Views */,
 				BB0000120000000000000001 /* Assets.xcassets */,
 				BB0000130000000000000001 /* Info.plist */,
@@ -171,6 +174,7 @@
 				AA0000050000000000000001 /* DropboxSyncService.swift in Sources */,
 				AA0000060000000000000001 /* LibraryStore.swift in Sources */,
 				AA0000070000000000000001 /* AudioPlayerController.swift in Sources */,
+				AA0000130000000000000001 /* NotificationManager.swift in Sources */,
 				AA0000080000000000000001 /* ArtworkViews.swift in Sources */,
 				AA0000090000000000000001 /* RootView.swift in Sources */,
 				AA0000100000000000000001 /* PlayerViews.swift in Sources */,

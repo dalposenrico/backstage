@@ -140,6 +140,37 @@ struct FolderBrowserView: View {
         .navigationDestination(for: ListeningSyncPlaylist.self) { playlist in
             PlaylistDetailView(playlistID: playlist.id)
         }
+        .safeAreaInset(edge: .top) {
+            if syncService.isSyncing {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(syncService.statusMessage.isEmpty ? "Syncing from Dropbox…" : syncService.statusMessage)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Spacer()
+                        Text("\(syncService.progressPercent)%")
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundStyle(Color.gvAccent)
+                    }
+                    ProgressView(value: syncService.progress)
+                        .tint(Color.gvAccent)
+                    if let bytes = syncService.formattedProgressBytes {
+                        Text(bytes)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.gvBorder, lineWidth: 0.7))
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 12) {

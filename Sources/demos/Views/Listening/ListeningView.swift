@@ -326,16 +326,18 @@ struct ListeningView: View, Equatable {
                     showingSyncPopover.toggle()
                 } label: {
                     HStack(spacing: 5) {
-                        if listeningSync.isSyncing {
+                        if let pct = listeningSync.activeToolbarPercent {
                             ProgressView()
                                 .controlSize(.small)
-                                .scaleEffect(0.6)
+                                .scaleEffect(0.55)
+                            Text("iPhone \(pct)%")
+                                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                         } else {
                             Image(systemName: "iphone.gen3")
                                 .font(.system(size: 11))
+                            Text("iPhone")
+                                .font(.system(size: 11.5, weight: .medium))
                         }
-                        Text("iPhone")
-                            .font(.system(size: 11.5, weight: .medium))
                     }
                     .foregroundColor(.primaryText)
                     .padding(.horizontal, 10)

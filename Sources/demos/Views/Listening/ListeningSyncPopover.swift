@@ -82,6 +82,58 @@ struct ListeningSyncPopover: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
 
+            // Live local export progress
+            if syncStore.isSyncing, let progress = syncStore.exportProgress {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("Copying to Dropbox folder…")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.primaryText)
+                        Spacer()
+                        Text("\(progress.percent)%")
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundColor(.accent)
+                    }
+                    ProgressView(value: progress.fraction)
+                        .tint(.accent)
+                    Text("\(progress.completedFiles)/\(progress.totalFiles) · \(progress.currentFileName)")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondaryText)
+                        .lineLimit(1)
+                }
+                .padding(8)
+                .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 7))
+            }
+
+            // Real Dropbox cloud upload progress (macOS FileProvider)
+            if let cloud = syncStore.cloudUploadStatus {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Image(systemName: cloud.isComplete ? "icloud.fill" : (cloud.failedFiles > 0 ? "exclamationmark.icloud" : "icloud.and.arrow.up"))
+                            .font(.system(size: 11.5))
+                            .foregroundColor(cloud.isComplete ? .green : (cloud.failedFiles > 0 ? .orange : .accent))
+                        Text(cloud.isComplete ? "Uploaded to Dropbox" : (cloud.failedFiles > 0 ? "Upload issue" : "Uploading to Dropbox"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.primaryText)
+                        Spacer()
+                        Text("\(cloud.percent)%")
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundColor(cloud.isComplete ? .green : .primaryText)
+                    }
+
+                    if !cloud.isComplete {
+                        ProgressView(value: cloud.fraction)
+                            .tint(cloud.failedFiles > 0 ? .orange : .accent)
+                    }
+
+                    Text("\(cloud.uploadedFiles)/\(cloud.totalFiles) files · \(cloud.formattedBytes)")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondaryText)
+                }
+                .padding(8)
+                .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 7))
+            }
+
             if let error = syncStore.lastErrorMessage {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -94,13 +146,13 @@ struct ListeningSyncPopover: View {
                 }
             }
 
-            if let summary = syncStore.lastSummary {
+            if let summary = syncStore.lastSummary, !syncStore.isSyncing {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle")
                             .font(.system(size: 11))
                             .foregroundColor(.green)
-                        Text("Synced \(summary.playlistCount) playlists · \(summary.trackCount) tracks (\(summary.formattedSize))")
+                        Text("Exported \(summary.playlistCount) playlists · \(summary.trackCount) tracks (\(summary.formattedSize))")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundColor(.primaryText)
                     }
@@ -119,6 +171,17 @@ struct ListeningSyncPopover: View {
             }
 
             HStack {
+                if syncStore.destinationURL != nil && !syncStore.isSyncing {
+                    Button {
+                        syncStore.refreshCloudUploadStatus(pollUntilComplete: true)
+                    } label: {
+                        Image(systemName: "icloud.and.arrow.up")
+                            .font(.system(size: 11))
+                        Text("Check Upload")
+                            .font(.system(size: 11))
+                    }
+                    .controlSize(.small)
+                }
                 Spacer()
                 Button {
                     syncStore.syncNow(
@@ -150,7 +213,10 @@ struct ListeningSyncPopover: View {
             }
         }
         .padding(16)
-        .frame(width: 340)
+        .frame(width: 350)
         .background(Color.appBg)
+        .onAppear {
+            syncStore.refreshCloudUploadStatus(pollUntilComplete: true)
+        }
     }
 }

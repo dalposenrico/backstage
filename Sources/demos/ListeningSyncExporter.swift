@@ -55,12 +55,68 @@ struct ListeningSyncPlaylist: Codable, Equatable, Identifiable {
     let updatedAt: Date
 }
 
-// MARK: - Exporter Inputs & Summary
+// MARK: - Exporter Inputs, Progress & Summary
 
 struct ListeningSyncPlaylistInput: Sendable {
     let playlist: ListeningPlaylist
     let artworkSourceURL: URL?
     let resolvedTrackMeta: [UUID: (bpm: Double?, key: String?)]
+}
+
+struct ListeningExportProgress: Equatable, Sendable {
+    let completedBytes: Int64
+    let totalBytes: Int64
+    let completedFiles: Int
+    let totalFiles: Int
+    let currentFileName: String
+
+    var fraction: Double {
+        if totalBytes > 0 {
+            return min(1.0, max(0.0, Double(completedBytes) / Double(totalBytes)))
+        }
+        if totalFiles > 0 {
+            return min(1.0, max(0.0, Double(completedFiles) / Double(totalFiles)))
+        }
+        return 1.0
+    }
+
+    var percent: Int {
+        Int((fraction * 100).rounded())
+    }
+}
+
+struct ListeningCloudUploadStatus: Equatable, Sendable {
+    let totalFiles: Int
+    let uploadedFiles: Int
+    let uploadingFiles: Int
+    let failedFiles: Int
+    let totalBytes: Int64
+    let uploadedBytes: Int64
+    let checkedAt: Date
+
+    var isComplete: Bool {
+        totalFiles > 0 && uploadedFiles == totalFiles && uploadingFiles == 0 && failedFiles == 0
+    }
+
+    var fraction: Double {
+        if totalBytes > 0 {
+            return min(1.0, max(0.0, Double(uploadedBytes) / Double(totalBytes)))
+        }
+        if totalFiles > 0 {
+            return min(1.0, max(0.0, Double(uploadedFiles) / Double(totalFiles)))
+        }
+        return 1.0
+    }
+
+    var percent: Int {
+        Int((fraction * 100).rounded())
+    }
+
+    var formattedBytes: String {
+        let up = ByteCountFormatter.string(fromByteCount: uploadedBytes, countStyle: .file)
+        let tot = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+        return "\(up) / \(tot)"
+    }
 }
 
 struct ListeningSyncSummary: Equatable, Sendable {
@@ -145,13 +201,85 @@ enum ListeningSyncExporter {
         return collapsed
     }
 
+    /// Reads real macOS FileProvider / Dropbox cloud upload status for all files in the sync folder.
+    /// Returns `nil` when the folder is not backed by a ubiquitous cloud provider (e.g. local disk).
+    static func inspectCloudUploadStatus(in destinationURL: URL, now: Date = Date()) -> ListeningCloudUploadStatus? {
+        let fm = FileManager.default
+        let resourceKeys: Set<URLResourceKey> = [
+            .isRegularFileKey,
+            .fileSizeKey,
+            .isUbiquitousItemKey,
+            .ubiquitousItemIsUploadedKey,
+            .ubiquitousItemIsUploadingKey,
+            .ubiquitousItemUploadingErrorKey
+        ]
+
+        var files: [URL] = []
+        let manifestURL = destinationURL.appendingPathComponent(ListeningSyncManifest.manifestFilename)
+        if fm.fileExists(atPath: manifestURL.path) {
+            files.append(manifestURL)
+        }
+        for sub in [artworkFolderName, audioFolderName] {
+            let dir = destinationURL.appendingPathComponent(sub, isDirectory: true)
+            guard let contents = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: Array(resourceKeys),
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            files.append(contentsOf: contents)
+        }
+
+        guard !files.isEmpty else { return nil }
+
+        var sawUbiquitous = false
+        var totalFiles = 0
+        var uploadedFiles = 0
+        var uploadingFiles = 0
+        var failedFiles = 0
+        var totalBytes: Int64 = 0
+        var uploadedBytes: Int64 = 0
+
+        for url in files {
+            guard let values = try? url.resourceValues(forKeys: resourceKeys),
+                  values.isRegularFile == true else { continue }
+            guard values.isUbiquitousItem == true else { continue }
+
+            sawUbiquitous = true
+            let size = Int64(values.fileSize ?? 0)
+            totalFiles += 1
+            totalBytes += size
+
+            if values.ubiquitousItemUploadingError != nil {
+                failedFiles += 1
+            } else if values.ubiquitousItemIsUploaded == true {
+                uploadedFiles += 1
+                uploadedBytes += size
+            } else if values.ubiquitousItemIsUploading == true {
+                uploadingFiles += 1
+            }
+        }
+
+        guard sawUbiquitous else { return nil }
+
+        return ListeningCloudUploadStatus(
+            totalFiles: totalFiles,
+            uploadedFiles: uploadedFiles,
+            uploadingFiles: uploadingFiles,
+            failedFiles: failedFiles,
+            totalBytes: totalBytes,
+            uploadedBytes: uploadedBytes,
+            checkedAt: now
+        )
+    }
+
     /// Exports only Listening folders, playlists, cover images, and referenced audio copies
     /// into `destinationURL`. Source music files are strictly read-only and never altered.
     static func export(
         folders: [ListeningFolder],
         playlists: [ListeningSyncPlaylistInput],
         to destinationURL: URL,
-        now: Date = Date()
+        now: Date = Date(),
+        onProgress: (@Sendable (ListeningExportProgress) -> Void)? = nil
     ) throws -> ListeningSyncSummary {
         let fm = FileManager.default
         let audioDir = destinationURL.appendingPathComponent(audioFolderName, isDirectory: true)
@@ -165,11 +293,39 @@ enum ListeningSyncExporter {
             throw ListeningSyncError.destinationUnwritable(destinationURL, error)
         }
 
+        // Pre-compute total unique files/bytes so export progress is smooth and accurate.
+        var uniqueAudioSizes: [String: Int64] = [:]
+        var uniqueArtSizes: [String: Int64] = [:]
+        for input in playlists {
+            if let artURL = input.artworkSourceURL, fm.fileExists(atPath: artURL.path) {
+                let key = "\(artworkFolderName)/\(artURL.lastPathComponent)"
+                if uniqueArtSizes[key] == nil {
+                    let size = Int64((try? artURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+                    uniqueArtSizes[key] = size
+                }
+            }
+            for track in input.playlist.tracks {
+                let sourceURL = URL(fileURLWithPath: track.filePath).standardizedFileURL
+                guard fm.fileExists(atPath: sourceURL.path) else { continue }
+                let key = audioRelativePath(forSourcePath: sourceURL.path)
+                if uniqueAudioSizes[key] == nil {
+                    let size = Int64((try? sourceURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+                    uniqueAudioSizes[key] = size
+                }
+            }
+        }
+
+        let totalUniqueFiles = uniqueAudioSizes.count + uniqueArtSizes.count
+        let totalUniqueBytes = uniqueAudioSizes.values.reduce(0, +) + uniqueArtSizes.values.reduce(0, +)
+        var completedFiles = 0
+        var completedBytes: Int64 = 0
+
         var referencedAudioFiles = Set<String>()
         var referencedArtworkFiles = Set<String>()
         var copiedAudioPaths = Set<String>()
         var skippedAudioPaths = Set<String>()
         var copiedArtworkPaths = Set<String>()
+        var processedArtworkPaths = Set<String>()
         var missingTitles: [String] = []
         var totalAudioBytes: Int64 = 0
         var totalExportedTracks = 0
@@ -200,11 +356,28 @@ enum ListeningSyncExporter {
                 let destArtURL = destinationURL.appendingPathComponent(relPath)
                 referencedArtworkFiles.insert(filename)
 
-                if !copiedArtworkPaths.contains(relPath) {
+                if !processedArtworkPaths.contains(relPath) {
+                    onProgress?(ListeningExportProgress(
+                        completedBytes: completedBytes,
+                        totalBytes: totalUniqueBytes,
+                        completedFiles: completedFiles,
+                        totalFiles: totalUniqueFiles,
+                        currentFileName: filename
+                    ))
                     let didCopy = try copyFileIfNeeded(from: sourceArtURL, to: destArtURL, fileManager: fm)
                     if didCopy {
                         copiedArtworkPaths.insert(relPath)
                     }
+                    processedArtworkPaths.insert(relPath)
+                    completedFiles += 1
+                    completedBytes += uniqueArtSizes[relPath] ?? 0
+                    onProgress?(ListeningExportProgress(
+                        completedBytes: completedBytes,
+                        totalBytes: totalUniqueBytes,
+                        completedFiles: completedFiles,
+                        totalFiles: totalUniqueFiles,
+                        currentFileName: filename
+                    ))
                 }
                 imageRelativePath = relPath
             }
@@ -230,12 +403,28 @@ enum ListeningSyncExporter {
                 referencedAudioFiles.insert(filename)
 
                 if !copiedAudioPaths.contains(relAudioPath) && !skippedAudioPaths.contains(relAudioPath) {
+                    onProgress?(ListeningExportProgress(
+                        completedBytes: completedBytes,
+                        totalBytes: totalUniqueBytes,
+                        completedFiles: completedFiles,
+                        totalFiles: totalUniqueFiles,
+                        currentFileName: track.title
+                    ))
                     let didCopy = try copyFileIfNeeded(from: sourceURL, to: destAudioURL, fileManager: fm)
                     if didCopy {
                         copiedAudioPaths.insert(relAudioPath)
                     } else {
                         skippedAudioPaths.insert(relAudioPath)
                     }
+                    completedFiles += 1
+                    completedBytes += uniqueAudioSizes[relAudioPath] ?? 0
+                    onProgress?(ListeningExportProgress(
+                        completedBytes: completedBytes,
+                        totalBytes: totalUniqueBytes,
+                        completedFiles: completedFiles,
+                        totalFiles: totalUniqueFiles,
+                        currentFileName: track.title
+                    ))
                 }
 
                 let fileSize = (try? destAudioURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
@@ -287,7 +476,7 @@ enum ListeningSyncExporter {
             }
         }
 
-        // Write manifest atomically
+        // Write manifest atomically last so iPhone only sees new track entries once files are in place.
         let manifest = ListeningSyncManifest(
             schemaVersion: ListeningSyncManifest.currentSchemaVersion,
             exportedAt: now,
@@ -413,11 +602,14 @@ final class ListeningSyncStore: ObservableObject {
         }
     }
     @Published private(set) var isSyncing = false
+    @Published private(set) var exportProgress: ListeningExportProgress?
+    @Published private(set) var cloudUploadStatus: ListeningCloudUploadStatus?
     @Published private(set) var lastSummary: ListeningSyncSummary?
     @Published private(set) var lastErrorMessage: String?
 
     private let defaults: UserDefaults
     private var debounceTask: Task<Void, Never>?
+    private var uploadPollTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -442,6 +634,17 @@ final class ListeningSyncStore: ObservableObject {
         return DropboxManager.shared.isUnderDropbox(url: url)
     }
 
+    /// Concise live percentage for the toolbar pill (local export first, then Dropbox cloud upload).
+    var activeToolbarPercent: Int? {
+        if isSyncing, let exportProgress {
+            return exportProgress.percent
+        }
+        if let cloud = cloudUploadStatus, !cloud.isComplete, cloud.totalFiles > 0 {
+            return cloud.percent
+        }
+        return nil
+    }
+
     func chooseDestinationFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -449,7 +652,7 @@ final class ListeningSyncStore: ObservableObject {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Use Folder"
-        panel.message = "Choose your Dropbox App Folder (e.g. Dropbox/Apps/<YourApp> or Dropbox/Applicazioni/<YourApp>) for Listening sync."
+        panel.message = "Choose your Dropbox App Folder (e.g. Dropbox/Applicazioni/Goodvibrations App) for Listening sync."
         if let current = destinationURL {
             panel.directoryURL = current.deletingLastPathComponent()
         } else if let root = DropboxManager.shared.dropboxRootURL {
@@ -465,6 +668,7 @@ final class ListeningSyncStore: ObservableObject {
         destinationPath = url.path
         defaults.set(url.path, forKey: Self.folderPathDefaultsKey)
         lastErrorMessage = nil
+        refreshCloudUploadStatus(pollUntilComplete: false)
     }
 
     func resetToDefaultDropboxFolder() {
@@ -476,6 +680,34 @@ final class ListeningSyncStore: ObservableObject {
         guard let url = destinationURL else { return }
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         FinderPresenter.reveal(url)
+    }
+
+    func refreshCloudUploadStatus(pollUntilComplete: Bool = true) {
+        guard let url = destinationURL else {
+            cloudUploadStatus = nil
+            return
+        }
+        uploadPollTask?.cancel()
+        uploadPollTask = Task { [weak self] in
+            let maxAttempts = pollUntilComplete ? 90 : 1
+            for attempt in 0..<maxAttempts {
+                guard !Task.isCancelled else { return }
+                let status = await Task.detached(priority: .utility) {
+                    ListeningSyncExporter.inspectCloudUploadStatus(in: url)
+                }.value
+                guard !Task.isCancelled else { return }
+                self?.cloudUploadStatus = status
+                if let status, status.isComplete {
+                    return
+                }
+                if status == nil && attempt >= 3 {
+                    return
+                }
+                if attempt + 1 < maxAttempts {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+            }
+        }
     }
 
     func scheduleAutoSyncIfEnabled(
@@ -524,22 +756,31 @@ final class ListeningSyncStore: ObservableObject {
         }
 
         isSyncing = true
+        exportProgress = ListeningExportProgress(completedBytes: 0, totalBytes: 0, completedFiles: 0, totalFiles: 0, currentFileName: "Preparing…")
         lastErrorMessage = nil
 
-        Task.detached(priority: .utility) {
+        Task.detached(priority: .utility) { [weak self] in
             do {
                 let summary = try ListeningSyncExporter.export(
                     folders: folders,
                     playlists: playlistInputs,
-                    to: destinationURL
+                    to: destinationURL,
+                    onProgress: { progress in
+                        Task { @MainActor [weak self] in
+                            self?.exportProgress = progress
+                        }
+                    }
                 )
                 await MainActor.run { [weak self] in
                     self?.lastSummary = summary
+                    self?.exportProgress = nil
                     self?.isSyncing = false
+                    self?.refreshCloudUploadStatus(pollUntilComplete: true)
                 }
             } catch {
                 await MainActor.run { [weak self] in
                     self?.lastErrorMessage = error.localizedDescription
+                    self?.exportProgress = nil
                     self?.isSyncing = false
                 }
             }
