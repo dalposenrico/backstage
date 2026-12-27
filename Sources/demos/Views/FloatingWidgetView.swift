@@ -410,12 +410,13 @@ struct FloatingWidgetView: View {
             }
             if let active = store.currentOpenProject ?? activeProject, store.isExternalProject(active) {
                 let loc = store.displayLocation(for: active)
-                if let ver = active.newestAbletonVersion?.displayName {
+                if let ver = store.activeAbletonVersion(for: active)?.displayName {
                     return "\(ver) • \(loc)"
                 }
                 return isLiveActive ? "Live • \(loc)" : loc
             }
-            if let ver = store.currentOpenProject?.newestAbletonVersion?.displayName {
+            if let active = store.currentOpenProject,
+               let ver = store.activeAbletonVersion(for: active)?.displayName {
                 return "\(ver) • Ableton Live"
             }
             if isLiveActive {
@@ -1032,12 +1033,13 @@ struct FloatingWidgetView: View {
             }
             if let active = store.currentOpenProject ?? activeProject, store.isExternalProject(active) {
                 let loc = store.displayLocation(for: active)
-                if let ver = active.newestAbletonVersion?.displayName {
+                if let ver = store.activeAbletonVersion(for: active)?.displayName {
                     return "\(ver) • \(loc)"
                 }
                 return isLiveActive ? "Live • \(loc)" : loc
             }
-            if let ver = store.currentOpenProject?.newestAbletonVersion?.displayName {
+            if let active = store.currentOpenProject,
+               let ver = store.activeAbletonVersion(for: active)?.displayName {
                 return "\(ver) • Ableton Live"
             }
             if isLiveActive {

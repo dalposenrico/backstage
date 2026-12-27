@@ -66,6 +66,7 @@ class AppStore: ObservableObject {
     @Published var offloadModalProject: Project?
     @Published var restorePromptProject: Project?
     @Published private(set) var currentOpenProjectURL: URL?
+    @Published private(set) var currentOpenVersionURL: URL?
     @Published private(set) var externalOpenProject: Project?
     @Published private(set) var openingAbletonProject: AbletonOpeningState?
     private var openingDismissTask: Task<Void, Never>?
@@ -776,6 +777,23 @@ class AppStore: ObservableObject {
         currentOpenProjectURL == project.folderURL
     }
 
+    func activeAbletonVersion(for project: Project) -> AbletonVersion? {
+        if currentOpenProjectURL == project.folderURL, let openVersionURL = currentOpenVersionURL {
+            let openPath = openVersionURL.standardizedFileURL.path
+            if let exact = project.versions.first(where: { $0.url.standardizedFileURL.path == openPath }) {
+                return exact
+            }
+            let openName = openVersionURL.lastPathComponent
+            if !openName.isEmpty,
+               let byName = project.versions.first(where: {
+                   $0.url.lastPathComponent.localizedCaseInsensitiveCompare(openName) == .orderedSame
+               }) {
+                return byName
+            }
+        }
+        return project.newestAbletonVersion
+    }
+
     func dismissAbletonOpeningAlert() {
         openingDismissTask?.cancel()
         openingDismissTask = nil
@@ -800,7 +818,12 @@ class AppStore: ObservableObject {
                        windowTitles: snapshot.windowTitles,
                        loadedDocumentURLs: snapshot.loadedDocumentURLs
                    ), match.folderURL == project.folderURL {
-                    setCurrentOpenProject(project.folderURL)
+                    let matchedVersion = AbletonSessionDetector.matchingVersion(
+                        in: match,
+                        windowTitles: snapshot.windowTitles,
+                        loadedDocumentURLs: snapshot.loadedDocumentURLs
+                    )
+                    setCurrentOpenProject(project.folderURL, versionURL: matchedVersion?.url)
                     return true
                 }
             }
@@ -853,7 +876,12 @@ class AppStore: ObservableObject {
                    loadedDocumentURLs: snapshot.loadedDocumentURLs
                ),
                match.folderURL == project.folderURL {
-                setCurrentOpenProject(project.folderURL)
+                let matchedVersion = AbletonSessionDetector.matchingVersion(
+                    in: match,
+                    windowTitles: snapshot.windowTitles,
+                    loadedDocumentURLs: snapshot.loadedDocumentURLs
+                )
+                setCurrentOpenProject(project.folderURL, versionURL: matchedVersion?.url)
                 if AbletonSessionDetector.activateAbleton() {
                     if autoExportOnReady {
                         Task { @MainActor in
@@ -966,11 +994,19 @@ class AppStore: ObservableObject {
         isSnappyAbletonPolling = false
     }
 
-    private func setCurrentOpenProject(_ url: URL?) {
-        guard currentOpenProjectURL != url else { return }
-        currentOpenProjectURL = url
-        DispatchQueue.main.async {
-            NSApp.dockTile.badgeLabel = url != nil ? "●" : nil
+    private func setCurrentOpenProject(_ url: URL?, versionURL: URL? = nil) {
+        let resolvedVersionURL = url == nil ? nil : versionURL
+        let projectChanged = currentOpenProjectURL != url
+        let versionChanged = currentOpenVersionURL != resolvedVersionURL
+        guard projectChanged || versionChanged else { return }
+        if projectChanged {
+            currentOpenProjectURL = url
+            DispatchQueue.main.async {
+                NSApp.dockTile.badgeLabel = url != nil ? "●" : nil
+            }
+        }
+        if versionChanged {
+            currentOpenVersionURL = resolvedVersionURL
         }
     }
 
@@ -1007,15 +1043,25 @@ class AppStore: ObservableObject {
                     loadedDocumentURLs: snapshot.loadedDocumentURLs
                 ), opening.matchesLoadedProject(folderURL: match.folderURL) {
                     isLoaded = true
-                    setCurrentOpenProject(match.folderURL)
+                    let matchedVersion = AbletonSessionDetector.matchingVersion(
+                        in: match,
+                        windowTitles: snapshot.windowTitles,
+                        loadedDocumentURLs: snapshot.loadedDocumentURLs
+                    )
+                    setCurrentOpenProject(match.folderURL, versionURL: matchedVersion?.url)
                 } else if let external = externalOpenProject, opening.matchesLoadedProject(folderURL: external.folderURL) {
                     isLoaded = true
-                    setCurrentOpenProject(external.folderURL)
+                    let matchedVersion = AbletonSessionDetector.matchingVersion(
+                        in: external,
+                        windowTitles: snapshot.windowTitles,
+                        loadedDocumentURLs: snapshot.loadedDocumentURLs
+                    )
+                    setCurrentOpenProject(external.folderURL, versionURL: matchedVersion?.url)
                 } else if let docURL = snapshot.loadedDocumentURLs.first,
                           let folder = AbletonSessionDetector.projectFolder(forDocumentURL: docURL),
                           opening.matchesLoadedProject(folderURL: folder) {
                     isLoaded = true
-                    setCurrentOpenProject(folder)
+                    setCurrentOpenProject(folder, versionURL: docURL)
                 }
             }
 
@@ -1073,7 +1119,12 @@ class AppStore: ObservableObject {
             loadedDocumentURLs: snapshot.loadedDocumentURLs
         ) {
             let isNewSession = currentOpenProjectURL != match.folderURL
-            setCurrentOpenProject(match.folderURL)
+            let matchedVersion = AbletonSessionDetector.matchingVersion(
+                in: match,
+                windowTitles: snapshot.windowTitles,
+                loadedDocumentURLs: snapshot.loadedDocumentURLs
+            )
+            setCurrentOpenProject(match.folderURL, versionURL: matchedVersion?.url)
             if isNewSession {
                 // If a new session became active and the player is not actively playing something else,
                 // keep the app focused on the active DAW project and prepare its latest export
@@ -1096,7 +1147,12 @@ class AppStore: ObservableObject {
            let folderURL = AbletonSessionDetector.projectFolder(forDocumentURL: docURL) {
             if let existing = externalOpenProject, existing.folderURL == folderURL {
                 let isNewSession = currentOpenProjectURL != folderURL
-                setCurrentOpenProject(folderURL)
+                let matchedVersion = AbletonSessionDetector.matchingVersion(
+                    in: existing,
+                    windowTitles: snapshot.windowTitles,
+                    loadedDocumentURLs: snapshot.loadedDocumentURLs
+                )
+                setCurrentOpenProject(folderURL, versionURL: matchedVersion?.url ?? docURL)
                 if isNewSession {
                     if audioPlayer.currentTrack == nil || !audioPlayer.isPlaying {
                         selectedProject = existing
@@ -1116,7 +1172,12 @@ class AppStore: ObservableObject {
                 if let scanned = await ProjectScanner.scanProject(at: folderURL, cache: self.inspectionCache) {
                     self.externalOpenProject = scanned
                     let isNewSession = self.currentOpenProjectURL != folderURL
-                    self.setCurrentOpenProject(folderURL)
+                    let matchedVersion = AbletonSessionDetector.matchingVersion(
+                        in: scanned,
+                        windowTitles: snapshot.windowTitles,
+                        loadedDocumentURLs: snapshot.loadedDocumentURLs
+                    )
+                    self.setCurrentOpenProject(folderURL, versionURL: matchedVersion?.url ?? docURL)
                     if isNewSession {
                         if self.audioPlayer.currentTrack == nil || !self.audioPlayer.isPlaying {
                             self.selectedProject = scanned
@@ -1133,7 +1194,12 @@ class AppStore: ObservableObject {
         if let external = externalOpenProject {
             let matched = AbletonSessionDetector.matchingProject(in: [external], windowTitles: snapshot.windowTitles)
             if matched != nil {
-                setCurrentOpenProject(external.folderURL)
+                let matchedVersion = AbletonSessionDetector.matchingVersion(
+                    in: external,
+                    windowTitles: snapshot.windowTitles,
+                    loadedDocumentURLs: snapshot.loadedDocumentURLs
+                )
+                setCurrentOpenProject(external.folderURL, versionURL: matchedVersion?.url)
                 return
             }
         }

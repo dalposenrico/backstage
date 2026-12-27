@@ -163,6 +163,39 @@ final class AbletonSessionDetectorTests: XCTestCase {
         XCTAssertEqual(docs, ["/Users/me/Library/Preferences/Ableton/Live 13.0b32/BaseFiles/Back 2 the Crib - Recuperato.als"])
     }
 
+    func testMatchingVersionPrefersActuallyOpenDocumentOverNewerFile() {
+        let olderOpen = AbletonVersion(
+            url: URL(fileURLWithPath: "/Music/Back 2 the Crib Project/Back 2 the Crib 4.als"),
+            modificationDate: Date(timeIntervalSince1970: 1_000),
+            creationDate: nil
+        )
+        let newerOther = AbletonVersion(
+            url: URL(fileURLWithPath: "/Music/Back 2 the Crib Project/Bass House Analysis project_2.als"),
+            modificationDate: Date(timeIntervalSince1970: 2_000),
+            creationDate: nil
+        )
+        let proj = Project(
+            name: "Back 2 the Crib",
+            folderURL: URL(fileURLWithPath: "/Music/Back 2 the Crib Project"),
+            tracks: [],
+            versions: [newerOther, olderOpen],
+            creationDate: nil,
+            tags: [],
+            bpm: nil,
+            plugins: [],
+            activity: ProjectActivity()
+        )
+
+        let matched = AbletonSessionDetector.matchingVersion(
+            in: proj,
+            windowTitles: [],
+            loadedDocumentURLs: [olderOpen.url]
+        )
+
+        XCTAssertEqual(proj.newestAbletonVersion?.url, newerOther.url)
+        XCTAssertEqual(matched?.url, olderOpen.url)
+    }
+
     func testBackgroundCGEventTapStartsDisablesAndStopsCleanly() {
         let tap = BackgroundCGEventTap()
         tap.start(

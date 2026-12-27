@@ -215,6 +215,61 @@ enum AbletonSessionDetector {
             ?? matchingProject(in: projects, loadedDocumentURLs: loadedDocumentURLs)
     }
 
+    static func matchingVersion(
+        in project: Project,
+        windowTitles: [String],
+        loadedDocumentURLs: [URL]
+    ) -> AbletonVersion? {
+        let normalizedTitles = windowTitles.map(normalize).filter { !$0.isEmpty }
+        if !normalizedTitles.isEmpty {
+            var matches: [(version: AbletonVersion, score: Int)] = []
+            for version in project.versions {
+                let versionName = normalize(version.displayName)
+                guard versionName.count >= 4 else { continue }
+                for title in normalizedTitles where containsPhrase(title, versionName) {
+                    matches.append((version, versionName.count))
+                    break
+                }
+            }
+            if let highest = matches.map(\.score).max() {
+                let strongest = matches.filter { $0.score == highest }
+                if strongest.count == 1 {
+                    return strongest[0].version
+                }
+            }
+        }
+
+        if let documentURL = loadedDocumentURLs.first {
+            let documentPath = documentURL.standardizedFileURL.path
+            if let exact = project.versions.first(where: { $0.url.standardizedFileURL.path == documentPath }) {
+                return exact
+            }
+            if documentPath.localizedCaseInsensitiveContains("/Library/Preferences/Ableton/")
+                && documentPath.localizedCaseInsensitiveContains("/BaseFiles/") {
+                let normalizedDoc = normalize(documentURL.deletingPathExtension().lastPathComponent)
+                let candidates = project.versions.filter {
+                    let name = normalize($0.displayName)
+                    return name.count >= 4 && containsPhrase(normalizedDoc, name)
+                }
+                if let best = candidates.max(by: { normalize($0.displayName).count < normalize($1.displayName).count }) {
+                    let bestLength = normalize(best.displayName).count
+                    if candidates.filter({ normalize($0.displayName).count == bestLength }).count == 1 {
+                        return best
+                    }
+                }
+            }
+            let filename = documentURL.lastPathComponent
+            if !filename.isEmpty,
+               let matchByName = project.versions.first(where: {
+                   $0.url.lastPathComponent.localizedCaseInsensitiveCompare(filename) == .orderedSame
+               }) {
+                return matchByName
+            }
+        }
+
+        return nil
+    }
+
     private static func containsPhrase(_ text: String, _ phrase: String) -> Bool {
         text == phrase || text.hasPrefix(phrase + " ") || text.hasSuffix(" " + phrase)
             || text.contains(" " + phrase + " ")

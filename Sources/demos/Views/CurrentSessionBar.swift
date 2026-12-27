@@ -103,7 +103,7 @@ struct CurrentSessionBar: View {
                     .font(.system(size: 16, weight: .bold))
                     .foregroundColor(.primaryText)
                     .lineLimit(1)
-                if let version = project.newestAbletonVersion {
+                if let version = store.activeAbletonVersion(for: project) {
                     Label(version.displayName, systemImage: "doc.badge.gearshape")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundColor(.accent)
@@ -372,6 +372,6 @@ struct CurrentSessionBar: View {
     private var compactSummary: String {
         let tasks = openTodos.isEmpty ? "No open tasks" : "\(openTodos.count) open tasks"
         let pctPrefix = progress.completionPercent.map { "\($0)% · " } ?? ""
-        return "\(pctPrefix)\(project.newestAbletonVersion?.displayName ?? "No Ableton set") · \(tasks)"
+        return "\(pctPrefix)\(store.activeAbletonVersion(for: project)?.displayName ?? "No Ableton set") · \(tasks)"
     }
 }
