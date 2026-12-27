@@ -71,8 +71,10 @@ private final class ResumableDropboxDownloadDelegate: NSObject, URLSessionDataDe
         self.onBytesWritten = onBytesWritten
     }
 
-    func start(request: URLRequest, session: URLSession) async throws -> (statusCode: Int, errorBody: Data) {
+    func start(request: URLRequest, configuration: URLSessionConfiguration) async throws -> (statusCode: Int, errorBody: Data) {
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
         defer {
+            session.finishTasksAndInvalidate()
             try? fileHandle?.close()
             fileHandle = nil
         }
@@ -188,13 +190,16 @@ final class DropboxSyncService: ObservableObject {
     private let syncStateURL: URL
     private weak var notificationManager: NotificationManager?
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
-    private lazy var urlSession: URLSession = {
+    private lazy var sessionConfiguration: URLSessionConfiguration = {
         let config = URLSessionConfiguration.default
         config.waitsForConnectivity = true
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 600
         config.httpMaximumConnectionsPerHost = 2
-        return URLSession(configuration: config)
+        return config
+    }()
+    private lazy var urlSession: URLSession = {
+        URLSession(configuration: sessionConfiguration)
     }()
 
     init(authClient: DropboxAuthClient, localRootURL: URL, notificationManager: NotificationManager? = nil) {
@@ -682,7 +687,7 @@ final class DropboxSyncService: ObservableObject {
             requestedOffset: existingOffset,
             onBytesWritten: onBytes
         )
-        let result = try await delegate.start(request: request, session: urlSession)
+        let result = try await delegate.start(request: request, configuration: sessionConfiguration)
 
         if result.statusCode == 416 {
             let finalSize = (try? partURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
