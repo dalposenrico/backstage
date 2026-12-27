@@ -4,6 +4,7 @@ struct ListeningSyncPopover: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var listeningStore: ListeningStore
     @EnvironmentObject private var metadataStore: ProjectMetadataStore
+    @EnvironmentObject private var comparisonMarkers: ComparisonMarkerStore
     @EnvironmentObject private var syncStore: ListeningSyncStore
 
     var body: some View {
@@ -187,7 +188,8 @@ struct ListeningSyncPopover: View {
                     syncStore.syncNow(
                         listeningStore: listeningStore,
                         projects: store.projects,
-                        metadataStore: metadataStore
+                        metadataStore: metadataStore,
+                        comparisonMarkers: comparisonMarkers
                     )
                 } label: {
                     HStack(spacing: 6) {

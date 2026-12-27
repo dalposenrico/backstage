@@ -83,12 +83,14 @@ struct demosApp: App {
                     let listeningRef = listeningStore
                     let storeRef = store
                     let metadataRef = projectMetadata
-                    listeningRef.onLibraryPersisted = { [weak syncRef, weak listeningRef, weak storeRef, weak metadataRef] in
+                    let markersRef = comparisonMarkers
+                    listeningRef.onLibraryPersisted = { [weak syncRef, weak listeningRef, weak storeRef, weak metadataRef, weak markersRef] in
                         guard let syncRef, let listeningRef, let storeRef, let metadataRef else { return }
                         syncRef.scheduleAutoSyncIfEnabled(
                             listeningStore: listeningRef,
                             projects: storeRef.projects,
-                            metadataStore: metadataRef
+                            metadataStore: metadataRef,
+                            comparisonMarkers: markersRef
                         )
                     }
                 }

@@ -29,6 +29,15 @@ struct ListeningSyncCover: Codable, Equatable {
     let cropPosition: String
 }
 
+struct ListeningSyncMarker: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let fraction: Double
+    let endFraction: Double?
+    let title: String
+    let note: String
+    let isAbletonLocator: Bool
+}
+
 struct ListeningSyncTrack: Codable, Equatable, Identifiable {
     let id: UUID
     let title: String
@@ -41,6 +50,7 @@ struct ListeningSyncTrack: Codable, Equatable, Identifiable {
     let notes: String
     let isFavorite: Bool
     let addedAt: Date
+    let markers: [ListeningSyncMarker]?
 }
 
 struct ListeningSyncPlaylist: Codable, Equatable, Identifiable {
@@ -61,6 +71,19 @@ struct ListeningSyncPlaylistInput: Sendable {
     let playlist: ListeningPlaylist
     let artworkSourceURL: URL?
     let resolvedTrackMeta: [UUID: (bpm: Double?, key: String?)]
+    let resolvedMarkers: [UUID: [ListeningSyncMarker]]
+
+    init(
+        playlist: ListeningPlaylist,
+        artworkSourceURL: URL?,
+        resolvedTrackMeta: [UUID: (bpm: Double?, key: String?)],
+        resolvedMarkers: [UUID: [ListeningSyncMarker]] = [:]
+    ) {
+        self.playlist = playlist
+        self.artworkSourceURL = artworkSourceURL
+        self.resolvedTrackMeta = resolvedTrackMeta
+        self.resolvedMarkers = resolvedMarkers
+    }
 }
 
 struct ListeningExportProgress: Equatable, Sendable {
@@ -433,6 +456,7 @@ enum ListeningSyncExporter {
                 let resolved = input.resolvedTrackMeta[track.id]
                 let bpm = resolved?.bpm ?? track.customBpm
                 let key = resolved?.key ?? track.customKey
+                let markers = input.resolvedMarkers[track.id]
 
                 syncTracks.append(ListeningSyncTrack(
                     id: track.id,
@@ -445,7 +469,8 @@ enum ListeningSyncExporter {
                     key: key,
                     notes: track.notes,
                     isFavorite: track.isFavorite,
-                    addedAt: track.addedAt
+                    addedAt: track.addedAt,
+                    markers: (markers?.isEmpty == false) ? markers : nil
                 ))
                 totalExportedTracks += 1
             }
@@ -716,7 +741,8 @@ final class ListeningSyncStore: ObservableObject {
     func scheduleAutoSyncIfEnabled(
         listeningStore: ListeningStore,
         projects: [Project],
-        metadataStore: ProjectMetadataStore
+        metadataStore: ProjectMetadataStore,
+        comparisonMarkers: ComparisonMarkerStore? = nil
     ) {
         guard autoSyncEnabled, destinationURL != nil else { return }
         debounceTask?.cancel()
@@ -726,7 +752,8 @@ final class ListeningSyncStore: ObservableObject {
             self?.syncNow(
                 listeningStore: listeningStore,
                 projects: projects,
-                metadataStore: metadataStore
+                metadataStore: metadataStore,
+                comparisonMarkers: comparisonMarkers
             )
         }
     }
@@ -734,7 +761,8 @@ final class ListeningSyncStore: ObservableObject {
     func syncNow(
         listeningStore: ListeningStore,
         projects: [Project],
-        metadataStore: ProjectMetadataStore
+        metadataStore: ProjectMetadataStore,
+        comparisonMarkers: ComparisonMarkerStore? = nil
     ) {
         guard !isSyncing else { return }
         guard let destinationURL else {
@@ -743,49 +771,108 @@ final class ListeningSyncStore: ObservableObject {
         }
 
         let folders = listeningStore.folders
-        let playlistInputs = listeningStore.playlists.map { playlist -> ListeningSyncPlaylistInput in
-            var metaMap: [UUID: (bpm: Double?, key: String?)] = [:]
-            for track in playlist.tracks {
-                let project = listeningStore.linkedProject(for: track, in: projects)
-                let bpm = project?.bpm ?? track.customBpm
-                let key = project.flatMap { metadataStore.metadata(for: $0).musicalKey ?? $0.key } ?? track.customKey
-                metaMap[track.id] = (bpm: bpm, key: key)
+        let playlistsSnapshot = listeningStore.playlists
+        let projectMetaByTrack: [UUID: (project: Project?, bpm: Double?, key: String?)] = {
+            var dict: [UUID: (project: Project?, bpm: Double?, key: String?)] = [:]
+            for playlist in playlistsSnapshot {
+                for track in playlist.tracks {
+                    let project = listeningStore.linkedProject(for: track, in: projects)
+                    let bpm = project?.bpm ?? track.customBpm
+                    let key = project.flatMap { metadataStore.metadata(for: $0).musicalKey ?? $0.key } ?? track.customKey
+                    dict[track.id] = (project: project, bpm: bpm, key: key)
+                }
             }
-            return ListeningSyncPlaylistInput(
-                playlist: playlist,
-                artworkSourceURL: listeningStore.artworkFileURL(for: playlist),
-                resolvedTrackMeta: metaMap
-            )
-        }
+            return dict
+        }()
+
+        let artworkURLByPlaylist: [UUID: URL?] = Dictionary(
+            uniqueKeysWithValues: playlistsSnapshot.map { ($0.id, listeningStore.artworkFileURL(for: $0)) }
+        )
 
         isSyncing = true
         exportProgress = ListeningExportProgress(completedBytes: 0, totalBytes: 0, completedFiles: 0, totalFiles: 0, currentFileName: "Preparing…")
         lastErrorMessage = nil
 
-        Task.detached(priority: .utility) { [weak self] in
+        Task { [weak self] in
             let syncRef = self
-            do {
-                let summary = try ListeningSyncExporter.export(
-                    folders: folders,
-                    playlists: playlistInputs,
-                    to: destinationURL,
-                    onProgress: { progress in
-                        Task { @MainActor in
-                            syncRef?.exportProgress = progress
+            var playlistInputs: [ListeningSyncPlaylistInput] = []
+            playlistInputs.reserveCapacity(playlistsSnapshot.count)
+
+            for playlist in playlistsSnapshot {
+                var metaMap: [UUID: (bpm: Double?, key: String?)] = [:]
+                var markersMap: [UUID: [ListeningSyncMarker]] = [:]
+
+                for track in playlist.tracks {
+                    let info = projectMetaByTrack[track.id]
+                    metaMap[track.id] = (bpm: info?.bpm, key: info?.key)
+
+                    let trackURL = URL(fileURLWithPath: track.filePath)
+                    guard FileManager.default.fileExists(atPath: trackURL.path) else { continue }
+
+                    // Include manual section end fractions if present in ComparisonMarkerStore
+                    var sectionEndsByID: [String: Double] = [:]
+                    if let project = info?.project, let comparisonMarkers {
+                        let legacyPath = project.sortedTracks.first?.url.path
+                        for m in comparisonMarkers.markers(for: project) where m.kind == .section {
+                            if let range = m.range(for: trackURL.path, legacySourcePath: legacyPath) {
+                                sectionEndsByID[m.id.uuidString] = range.upperBound
+                            }
                         }
                     }
-                )
-                await MainActor.run {
-                    syncRef?.lastSummary = summary
-                    syncRef?.exportProgress = nil
-                    syncRef?.isSyncing = false
-                    syncRef?.refreshCloudUploadStatus(pollUntilComplete: true)
+
+                    let resolvedMarkers = await WaveformMarkerResolver.resolveMarkers(
+                        for: trackURL,
+                        duration: track.cachedDuration ?? 0,
+                        project: info?.project,
+                        comparisonMarkers: comparisonMarkers
+                    )
+                    if !resolvedMarkers.isEmpty {
+                        markersMap[track.id] = resolvedMarkers.map { marker in
+                            ListeningSyncMarker(
+                                id: marker.id,
+                                fraction: marker.fraction,
+                                endFraction: sectionEndsByID[marker.id],
+                                title: marker.title,
+                                note: marker.note,
+                                isAbletonLocator: marker.isAbletonLocator
+                            )
+                        }
+                    }
                 }
-            } catch {
-                await MainActor.run {
-                    syncRef?.lastErrorMessage = error.localizedDescription
-                    syncRef?.exportProgress = nil
-                    syncRef?.isSyncing = false
+
+                playlistInputs.append(ListeningSyncPlaylistInput(
+                    playlist: playlist,
+                    artworkSourceURL: artworkURLByPlaylist[playlist.id] ?? nil,
+                    resolvedTrackMeta: metaMap,
+                    resolvedMarkers: markersMap
+                ))
+            }
+
+            let finalizedInputs = playlistInputs
+            Task.detached(priority: .utility) {
+                do {
+                    let summary = try ListeningSyncExporter.export(
+                        folders: folders,
+                        playlists: finalizedInputs,
+                        to: destinationURL,
+                        onProgress: { progress in
+                            Task { @MainActor in
+                                syncRef?.exportProgress = progress
+                            }
+                        }
+                    )
+                    await MainActor.run {
+                        syncRef?.lastSummary = summary
+                        syncRef?.exportProgress = nil
+                        syncRef?.isSyncing = false
+                        syncRef?.refreshCloudUploadStatus(pollUntilComplete: true)
+                    }
+                } catch {
+                    await MainActor.run {
+                        syncRef?.lastErrorMessage = error.localizedDescription
+                        syncRef?.exportProgress = nil
+                        syncRef?.isSyncing = false
+                    }
                 }
             }
         }

@@ -19,6 +19,7 @@ struct ListeningView: View, Equatable {
     @EnvironmentObject private var listeningStore: ListeningStore
     @EnvironmentObject private var listeningSync: ListeningSyncStore
     @EnvironmentObject private var metadataStore: ProjectMetadataStore
+    @EnvironmentObject private var comparisonMarkers: ComparisonMarkerStore
 
     @State private var currentFolderID: UUID? = nil
     @State private var selectedPlaylistID: UUID? = nil
@@ -352,6 +353,7 @@ struct ListeningView: View, Equatable {
                         .environmentObject(store)
                         .environmentObject(listeningStore)
                         .environmentObject(metadataStore)
+                        .environmentObject(comparisonMarkers)
                         .environmentObject(listeningSync)
                 }
 

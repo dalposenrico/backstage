@@ -40,6 +40,15 @@ struct ListeningSyncCover: Codable, Equatable, Hashable {
     let cropPosition: String
 }
 
+struct ListeningSyncMarker: Codable, Equatable, Identifiable, Hashable, Sendable {
+    let id: String
+    let fraction: Double
+    let endFraction: Double?
+    let title: String
+    let note: String
+    let isAbletonLocator: Bool
+}
+
 struct ListeningSyncTrack: Codable, Equatable, Identifiable, Hashable {
     let id: UUID
     let title: String
@@ -52,6 +61,11 @@ struct ListeningSyncTrack: Codable, Equatable, Identifiable, Hashable {
     let notes: String
     let isFavorite: Bool
     let addedAt: Date
+    let markers: [ListeningSyncMarker]?
+
+    var sortedMarkers: [ListeningSyncMarker] {
+        (markers ?? []).sorted { $0.fraction < $1.fraction }
+    }
 
     var bpmLabel: String? {
         guard let bpm, bpm > 0 else { return nil }

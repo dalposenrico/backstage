@@ -59,151 +59,174 @@ struct MiniPlayerBar: View {
 }
 
 struct NowPlayingSheet: View {
+    @EnvironmentObject private var libraryStore: LibraryStore
     @EnvironmentObject private var player: AudioPlayerController
     @Environment(\.dismiss) private var dismiss
 
+    @State private var waveformSamples: [SpectralWaveformSample] = []
+    @State private var loadedWaveformTrackID: UUID?
     @State private var isDraggingScrubber = false
     @State private var dragTime: TimeInterval = 0
 
     var body: some View {
         if let track = player.currentTrack, let playlist = player.currentPlaylist {
-            VStack(spacing: 24) {
-                Capsule()
-                    .fill(Color.white.opacity(0.25))
-                    .frame(width: 38, height: 5)
-                    .padding(.top, 10)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 20) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.25))
+                        .frame(width: 38, height: 5)
+                        .padding(.top, 10)
 
-                Spacer(minLength: 8)
+                    CoverArtworkView(playlist: playlist, cornerRadius: 20)
+                        .frame(maxWidth: 250)
+                        .shadow(color: .black.opacity(0.55), radius: 24, y: 12)
 
-                CoverArtworkView(playlist: playlist, cornerRadius: 22)
-                    .frame(maxWidth: 310)
-                    .shadow(color: .black.opacity(0.55), radius: 28, y: 14)
+                    VStack(spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text(track.title)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(.white)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                            if track.isFavorite {
+                                Image(systemName: "star.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.gvAccent)
+                            }
+                        }
 
-                VStack(spacing: 6) {
-                    HStack(spacing: 6) {
-                        Text(track.title)
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                        if track.isFavorite {
-                            Image(systemName: "star.fill")
-                                .font(.caption)
+                        Text(playlist.subtitle.isEmpty ? playlist.name : "\(playlist.name) · \(playlist.subtitle)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+
+                        HStack(spacing: 10) {
+                            if let bpm = track.bpmLabel {
+                                Text("\(bpm) BPM")
+                            }
+                            if let key = track.key, !key.isEmpty {
+                                Text(key)
+                            }
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.gvAccent.opacity(0.9))
+                    }
+                    .padding(.horizontal, 24)
+
+                    // Interactive 3-band RGB waveform + markers (falls back smoothly to Slider while loading)
+                    Group {
+                        if loadedWaveformTrackID == track.id && !waveformSamples.isEmpty {
+                            WaveformPlayerView(
+                                samples: waveformSamples,
+                                currentTime: player.currentTime,
+                                duration: player.duration,
+                                markers: track.sortedMarkers,
+                                onSeek: { player.seek(to: $0) }
+                            )
+                        } else {
+                            VStack(spacing: 6) {
+                                Slider(
+                                    value: Binding(
+                                        get: { isDraggingScrubber ? dragTime : player.currentTime },
+                                        set: { newValue in
+                                            dragTime = newValue
+                                            isDraggingScrubber = true
+                                        }
+                                    ),
+                                    in: 0...max(0.1, player.duration),
+                                    onEditingChanged: { editing in
+                                        if !editing {
+                                            player.seek(to: dragTime)
+                                            isDraggingScrubber = false
+                                        }
+                                    }
+                                )
+                                .tint(Color.gvAccent)
+
+                                HStack {
+                                    Text((isDraggingScrubber ? dragTime : player.currentTime).mmss)
+                                    Spacer()
+                                    Text(player.duration.mmss)
+                                }
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 20)
+
+                    HStack(spacing: 30) {
+                        Button {
+                            player.isShuffleEnabled.toggle()
+                        } label: {
+                            Image(systemName: "shuffle")
+                                .font(.title3)
+                                .foregroundStyle(player.isShuffleEnabled ? Color.gvAccent : .secondary)
+                        }
+
+                        Button {
+                            player.playPrevious()
+                        } label: {
+                            Image(systemName: "backward.fill")
+                                .font(.title)
+                                .foregroundStyle(.white)
+                        }
+
+                        Button {
+                            player.togglePlayPause()
+                        } label: {
+                            Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                .font(.system(size: 68))
                                 .foregroundStyle(Color.gvAccent)
                         }
-                    }
 
-                    Text(playlist.subtitle.isEmpty ? playlist.name : "\(playlist.name) · \(playlist.subtitle)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    HStack(spacing: 10) {
-                        if let bpm = track.bpmLabel {
-                            Text("\(bpm) BPM")
+                        Button {
+                            player.playNext()
+                        } label: {
+                            Image(systemName: "forward.fill")
+                                .font(.title)
+                                .foregroundStyle(.white)
                         }
-                        if let key = track.key, !key.isEmpty {
-                            Text(key)
+
+                        Button {
+                            player.cycleRepeatMode()
+                        } label: {
+                            let icon = player.repeatMode == .one ? "repeat.1" : "repeat"
+                            Image(systemName: icon)
+                                .font(.title3)
+                                .foregroundStyle(player.repeatMode == .off ? .secondary : Color.gvAccent)
                         }
                     }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Color.gvAccent.opacity(0.9))
-                }
-                .padding(.horizontal, 24)
+                    .padding(.top, 4)
 
-                VStack(spacing: 6) {
-                    Slider(
-                        value: Binding(
-                            get: { isDraggingScrubber ? dragTime : player.currentTime },
-                            set: { newValue in
-                                dragTime = newValue
-                                isDraggingScrubber = true
-                            }
-                        ),
-                        in: 0...max(0.1, player.duration),
-                        onEditingChanged: { editing in
-                            if !editing {
-                                player.seek(to: dragTime)
-                                isDraggingScrubber = false
-                            }
-                        }
-                    )
-                    .tint(Color.gvAccent)
-
-                    HStack {
-                        Text((isDraggingScrubber ? dragTime : player.currentTime).mmss)
-                        Spacer()
-                        Text(player.duration.mmss)
-                    }
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 24)
-
-                HStack(spacing: 30) {
-                    Button {
-                        player.isShuffleEnabled.toggle()
-                    } label: {
-                        Image(systemName: "shuffle")
-                            .font(.title3)
-                            .foregroundStyle(player.isShuffleEnabled ? Color.gvAccent : .secondary)
+                    if !track.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(track.notes)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(4)
+                            .padding(.horizontal, 28)
                     }
 
-                    Button {
-                        player.playPrevious()
-                    } label: {
-                        Image(systemName: "backward.fill")
-                            .font(.title)
-                            .foregroundStyle(.white)
-                    }
-
-                    Button {
-                        player.togglePlayPause()
-                    } label: {
-                        Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 68))
-                            .foregroundStyle(Color.gvAccent)
-                    }
-
-                    Button {
-                        player.playNext()
-                    } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.title)
-                            .foregroundStyle(.white)
-                    }
-
-                    Button {
-                        player.cycleRepeatMode()
-                    } label: {
-                        let icon = player.repeatMode == .one ? "repeat.1" : "repeat"
-                        Image(systemName: icon)
-                            .font(.title3)
-                            .foregroundStyle(player.repeatMode == .off ? .secondary : Color.gvAccent)
+                    if let error = player.errorMessage {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 24)
                     }
                 }
-
-                if !track.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(track.notes)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                        .padding(.horizontal, 28)
-                }
-
-                if let error = player.errorMessage {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 24)
-                }
-
-                Spacer()
+                .padding(.bottom, 28)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.gvBg.ignoresSafeArea())
             .presentationDragIndicator(.hidden)
+            .task(id: track.id) {
+                let url = libraryStore.audioURL(for: track)
+                let computed = await WaveformSampler.shared.samples(for: url, count: 220)
+                guard !Task.isCancelled else { return }
+                waveformSamples = computed
+                loadedWaveformTrackID = track.id
+            }
         } else {
             Color.gvBg.onAppear { dismiss() }
         }

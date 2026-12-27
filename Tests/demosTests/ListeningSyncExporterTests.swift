@@ -55,7 +55,10 @@ final class ListeningSyncExporterTests: XCTestCase {
             ListeningSyncPlaylistInput(
                 playlist: playlist1,
                 artworkSourceURL: artURL,
-                resolvedTrackMeta: [trackA.id: (bpm: 130, key: "Gm")]
+                resolvedTrackMeta: [trackA.id: (bpm: 130, key: "Gm")],
+                resolvedMarkers: [trackA.id: [
+                    ListeningSyncMarker(id: "m1", fraction: 0.25, endFraction: 0.5, title: "Drop", note: "Big hit", isAbletonLocator: true)
+                ]]
             ),
             ListeningSyncPlaylistInput(
                 playlist: playlist2,
@@ -85,6 +88,8 @@ final class ListeningSyncExporterTests: XCTestCase {
         XCTAssertEqual(decoded.playlists[0].tracks[0].key, "Gm")
         XCTAssertEqual(decoded.playlists[0].tracks[0].isFavorite, true)
         XCTAssertEqual(decoded.playlists[0].tracks[0].notes, "Bring up sub")
+        XCTAssertEqual(decoded.playlists[0].tracks[0].markers?.first?.title, "Drop")
+        XCTAssertEqual(decoded.playlists[0].tracks[0].markers?.first?.endFraction, 0.5)
         XCTAssertEqual(decoded.playlists[0].cover.imageRelativePath, "artwork/cover.jpg")
 
         // Second export with no changes skips audio copy

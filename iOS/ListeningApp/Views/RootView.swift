@@ -417,6 +417,10 @@ struct PlaylistDetailView: View {
                                         if let key = track.key, !key.isEmpty {
                                             Text(key)
                                         }
+                                        if let markerCount = track.markers?.count, markerCount > 0 {
+                                            Label("\(markerCount)", systemImage: "flag.fill")
+                                                .foregroundStyle(Color.gvAccent.opacity(0.85))
+                                        }
                                         if !isDownloaded {
                                             Text("Not downloaded")
                                                 .foregroundStyle(.orange)
