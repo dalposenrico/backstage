@@ -1,8 +1,24 @@
 import BackgroundTasks
 import SwiftUI
+import UIKit
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        if identifier == BackgroundDownloadManager.sessionIdentifier {
+            BackgroundDownloadManager.shared.setBackgroundCompletionHandler(completionHandler)
+        } else {
+            completionHandler()
+        }
+    }
+}
 
 @main
 struct ListeningApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
 
     @StateObject private var libraryStore: LibraryStore
@@ -38,17 +54,14 @@ struct ListeningApp: App {
                 .onAppear {
                     player.bind(libraryStore: libraryStore)
                     syncService.bind(notificationManager: notificationManager)
+                    syncService.bindReloadHandler {
+                        libraryStore.reload()
+                    }
                 }
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background, notificationManager.isEnabled, authClient.isConnected {
                 NotificationManager.scheduleBackgroundRefresh()
-            } else if newPhase == .active, syncService.shouldResumeOnForeground, authClient.isConnected {
-                Task {
-                    await syncService.sync {
-                        libraryStore.reload()
-                    }
-                }
             }
         }
         .backgroundTask(.appRefresh(NotificationManager.refreshTaskIdentifier)) {

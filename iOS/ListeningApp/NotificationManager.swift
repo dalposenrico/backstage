@@ -51,6 +51,13 @@ final class NotificationManager: ObservableObject {
         guard isEnabled, !newTracks.isEmpty else { return }
         let granted = await requestPermissionIfNeeded()
         guard granted else { return }
+        await Self.postNewTracksNotification(newTracks)
+    }
+
+    static func postNewTracksNotification(_ newTracks: [(title: String, playlistName: String)]) async {
+        guard !newTracks.isEmpty else { return }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
 
         let content = UNMutableNotificationContent()
         content.sound = .default
@@ -65,6 +72,25 @@ final class NotificationManager: ObservableObject {
 
         let request = UNNotificationRequest(
             identifier: "new-tracks-\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        try? await UNUserNotificationCenter.current().add(request)
+    }
+
+    static func postSyncCompletedNotification(downloadedCount: Int) async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+
+        let content = UNMutableNotificationContent()
+        content.sound = .default
+        content.title = "Sync completato"
+        content.body = downloadedCount == 1
+            ? "1 file scaricato e pronto offline."
+            : "\(downloadedCount) file scaricati e pronti offline."
+
+        let request = UNNotificationRequest(
+            identifier: "sync-complete-\(UUID().uuidString)",
             content: content,
             trigger: nil
         )
