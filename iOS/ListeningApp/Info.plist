@@ -20,6 +20,8 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>DropboxAppKey</key>
+	<string>kntv8al3r2kruhx</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

@@ -9,24 +9,22 @@ struct SyncSettingsSheet: View {
 
     @State private var authError: String?
     @State private var showingFolderPicker = false
+    @State private var showAdvanced = false
     @State private var copiedRedirect = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Dropbox Connection") {
-                    TextField("Dropbox App Key", text: $authClient.appKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(.body, design: .monospaced))
-
-                    TextField("Folder path (blank = App Folder root)", text: $syncService.remoteFolderPath)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(.subheadline, design: .monospaced))
-
+                Section("Dropbox") {
                     if authClient.isConnected {
+                        HStack {
+                            Label("Connected to Dropbox", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                            Spacer()
+                        }
+
                         Button {
+                            authError = nil
                             Task {
                                 await syncService.sync {
                                     libraryStore.reload()
@@ -34,7 +32,7 @@ struct SyncSettingsSheet: View {
                             }
                         } label: {
                             HStack {
-                                Label(syncService.isSyncing ? "Syncing…" : "Sync Now from Dropbox", systemImage: "arrow.triangle.2.circlepath")
+                                Label(syncService.isSyncing ? "Syncing…" : "Sync Now", systemImage: "arrow.triangle.2.circlepath")
                                 Spacer()
                                 if syncService.isSyncing {
                                     ProgressView()
@@ -43,32 +41,27 @@ struct SyncSettingsSheet: View {
                         }
                         .disabled(syncService.isSyncing)
 
-                        Button("Disconnect Dropbox", role: .destructive) {
+                        Button("Sign Out of Dropbox", role: .destructive) {
                             authClient.signOut()
                         }
                     } else {
                         Button {
-                            authError = nil
-                            Task {
-                                do {
-                                    try await authClient.signIn()
-                                    await syncService.sync {
-                                        libraryStore.reload()
-                                    }
-                                } catch {
-                                    authError = error.localizedDescription
-                                }
-                            }
+                            signInAndSync()
                         } label: {
                             HStack {
-                                Label("Connect Dropbox", systemImage: "link")
+                                Label("Sign in with Dropbox", systemImage: "person.crop.circle.badge.checkmark")
+                                    .fontWeight(.semibold)
                                 Spacer()
-                                if authClient.isAuthenticating {
+                                if authClient.isAuthenticating || syncService.isSyncing {
                                     ProgressView()
                                 }
                             }
                         }
-                        .disabled(authClient.isAuthenticating || authClient.appKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(authClient.isAuthenticating || syncService.isSyncing)
+
+                        Text("Connects only to your dedicated Goodvibrations App folder in Dropbox.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
 
                     if syncService.isSyncing && syncService.progress > 0 {
@@ -89,45 +82,6 @@ struct SyncSettingsSheet: View {
                     }
                 }
 
-                Section("Free Dropbox App Setup (One-Time)") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("1. Open dropbox.com/developers/apps → Create app.")
-                        Text("2. Choose Scoped access → App folder.")
-                        Text("3. Enable files.metadata.read and files.content.read under Permissions.")
-                        Text("4. Add this Redirect URI in Settings:")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                    Button {
-                        UIPasteboard.general.string = DropboxAuthClient.redirectURI
-                        copiedRedirect = true
-                    } label: {
-                        HStack {
-                            Text(DropboxAuthClient.redirectURI)
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.white)
-                            Spacer()
-                            Image(systemName: copiedRedirect ? "checkmark" : "doc.on.doc")
-                                .font(.caption)
-                                .foregroundStyle(Color.gvAccent)
-                        }
-                    }
-                }
-
-                Section("Or Import Manually") {
-                    Button {
-                        showingFolderPicker = true
-                    } label: {
-                        Label("Import Sync Folder from Files…", systemImage: "folder")
-                    }
-                    .disabled(syncService.isSyncing)
-
-                    Text("If you haven't created a Dropbox App Key yet, pick your synced Listening folder directly from the Files app.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
                 Section("Offline Cache") {
                     if let last = syncService.lastSyncAt {
                         LabeledContent("Last synced") {
@@ -139,6 +93,42 @@ struct SyncSettingsSheet: View {
 
                     Button("Clear Cached Audio", role: .destructive) {
                         libraryStore.clearAudioCache()
+                    }
+                }
+
+                Section {
+                    DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+                        TextField("Dropbox App Key", text: $authClient.appKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.system(.caption, design: .monospaced))
+
+                        TextField("Folder path (blank = App Folder)", text: $syncService.remoteFolderPath)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.system(.caption, design: .monospaced))
+
+                        Button {
+                            UIPasteboard.general.string = DropboxAuthClient.redirectURI
+                            copiedRedirect = true
+                        } label: {
+                            HStack {
+                                Text(DropboxAuthClient.redirectURI)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                Image(systemName: copiedRedirect ? "checkmark" : "doc.on.doc")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.gvAccent)
+                            }
+                        }
+
+                        Button {
+                            showingFolderPicker = true
+                        } label: {
+                            Label("Import Sync Folder from Files…", systemImage: "folder")
+                        }
+                        .disabled(syncService.isSyncing)
                     }
                 }
             }
@@ -163,6 +153,20 @@ struct SyncSettingsSheet: View {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private func signInAndSync() {
+        authError = nil
+        Task {
+            do {
+                try await authClient.signIn()
+                await syncService.sync {
+                    libraryStore.reload()
+                }
+            } catch {
+                authError = error.localizedDescription
             }
         }
     }

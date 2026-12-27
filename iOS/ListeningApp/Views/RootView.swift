@@ -189,23 +189,47 @@ struct FolderBrowserView: View {
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(.white)
 
-            Text("Connect Dropbox (or import a synced folder from Files) to bring over only your Listening playlists for offline playback.")
+            Text(authClient.isConnected
+                 ? "Signed in to Dropbox. Pull down or tap Sync to download your Listening playlists."
+                 : "Sign in with Dropbox to sync only your Listening playlists for offline playback.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
 
             Button {
-                onOpenSync()
+                if authClient.isConnected {
+                    Task {
+                        await syncService.sync {
+                            libraryStore.reload()
+                        }
+                    }
+                } else {
+                    onOpenSync()
+                }
             } label: {
-                Label("Set Up Sync", systemImage: "icloud.and.arrow.down")
+                Label(
+                    authClient.isConnected
+                        ? (syncService.isSyncing ? "Syncing…" : "Sync Now")
+                        : "Sign in with Dropbox",
+                    systemImage: authClient.isConnected ? "arrow.triangle.2.circlepath" : "icloud.and.arrow.down"
+                )
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
                     .background(Color.gvAccent, in: Capsule())
             }
+            .disabled(syncService.isSyncing)
             .padding(.top, 4)
+
+            if let err = syncService.lastError, !err.isEmpty {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 96)

@@ -71,7 +71,7 @@ struct ListeningSyncPopover: View {
                     }
                 }
 
-                Text("Tip: for a Dropbox App Folder app, select Dropbox/Apps/<YourApp> (or Dropbox/Applicazioni/<YourApp>). Original music files are never changed.")
+                Text("Syncs straight to your Dropbox App Folder (Goodvibrations App). Original music files are never changed.")
                     .font(.system(size: 10.5))
                     .foregroundColor(.tertiaryText)
                     .fixedSize(horizontal: false, vertical: true)

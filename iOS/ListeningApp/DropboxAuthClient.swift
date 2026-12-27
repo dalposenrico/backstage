@@ -48,8 +48,8 @@ final class DropboxAuthClient: NSObject, ObservableObject, ASWebAuthenticationPr
     private var activeSession: ASWebAuthenticationSession?
 
     override init() {
-        let bundledKey = (Bundle.main.object(forInfoDictionaryKey: "DropboxAppKey") as? String) ?? ""
-        let storedKey = KeychainStore.string(for: Self.appKeyStorage) ?? ""
+        let bundledKey = (Bundle.main.object(forInfoDictionaryKey: "DropboxAppKey") as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let storedKey = KeychainStore.string(for: Self.appKeyStorage)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.appKey = storedKey.isEmpty ? bundledKey : storedKey
         self.isConnected = KeychainStore.string(for: Self.refreshTokenStorage) != nil
             || KeychainStore.string(for: Self.accessTokenStorage) != nil

@@ -381,7 +381,30 @@ enum ListeningSyncExporter {
 final class ListeningSyncStore: ObservableObject {
     static let folderPathDefaultsKey = "listeningDropboxSyncFolderPath"
     static let autoSyncDefaultsKey = "listeningDropboxAutoSync"
+    static let dropboxAppFolderName = "Goodvibrations App"
     static let defaultFolderName = "goodvibrations Listening"
+
+    /// Resolves the Dropbox App Folder path matching the user's Dropbox locale (`Applicazioni` / `Apps`).
+    static func defaultDropboxAppFolderURL(dropboxRoot: URL) -> URL {
+        let fm = FileManager.default
+        let candidates = ["Applicazioni", "Apps"]
+        for container in candidates {
+            let containerURL = dropboxRoot.appendingPathComponent(container, isDirectory: true)
+            let appURL = containerURL.appendingPathComponent(dropboxAppFolderName, isDirectory: true)
+            if fm.fileExists(atPath: appURL.path) {
+                return appURL
+            }
+        }
+        for container in candidates {
+            let containerURL = dropboxRoot.appendingPathComponent(container, isDirectory: true)
+            if fm.fileExists(atPath: containerURL.path) {
+                return containerURL.appendingPathComponent(dropboxAppFolderName, isDirectory: true)
+            }
+        }
+        return dropboxRoot
+            .appendingPathComponent("Apps", isDirectory: true)
+            .appendingPathComponent(dropboxAppFolderName, isDirectory: true)
+    }
 
     @Published private(set) var destinationPath: String?
     @Published var autoSyncEnabled: Bool {
@@ -402,7 +425,7 @@ final class ListeningSyncStore: ObservableObject {
         if let savedPath, !savedPath.isEmpty {
             self.destinationPath = savedPath
         } else if let root = DropboxManager.shared.dropboxRootURL {
-            self.destinationPath = root.appendingPathComponent(Self.defaultFolderName, isDirectory: true).path
+            self.destinationPath = Self.defaultDropboxAppFolderURL(dropboxRoot: root).path
         } else {
             self.destinationPath = nil
         }
@@ -446,7 +469,7 @@ final class ListeningSyncStore: ObservableObject {
 
     func resetToDefaultDropboxFolder() {
         guard let root = DropboxManager.shared.dropboxRootURL else { return }
-        setDestinationURL(root.appendingPathComponent(Self.defaultFolderName, isDirectory: true))
+        setDestinationURL(Self.defaultDropboxAppFolderURL(dropboxRoot: root))
     }
 
     func revealDestinationInFinder() {

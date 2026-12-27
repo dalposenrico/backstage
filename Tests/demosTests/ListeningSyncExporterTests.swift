@@ -134,4 +134,15 @@ final class ListeningSyncExporterTests: XCTestCase {
         XCTAssertFalse(p1.contains(":"))
         XCTAssertFalse(p1.contains("?"))
     }
+
+    @MainActor
+    func testDefaultDropboxAppFolderPrefersExistingLocaleContainer() throws {
+        let fakeDropbox = tempDir.appendingPathComponent("Dropbox", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: fakeDropbox.appendingPathComponent("Applicazioni", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        let resolved = ListeningSyncStore.defaultDropboxAppFolderURL(dropboxRoot: fakeDropbox)
+        XCTAssertEqual(resolved.path, fakeDropbox.appendingPathComponent("Applicazioni/Goodvibrations App").path)
+    }
 }
