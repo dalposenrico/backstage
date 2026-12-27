@@ -313,6 +313,38 @@ enum AbletonSessionDetector {
         return nil
     }
 
+    private static func lineTimestamp(_ line: Substring) -> Date? {
+        let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+        guard !trimmed.isEmpty else { return nil }
+        let candidate: String
+        if let colonSpace = trimmed.range(of: ": ") {
+            candidate = String(trimmed[..<colonSpace.lowerBound])
+        } else if let space = trimmed.firstIndex(of: " ") {
+            candidate = String(trimmed[..<space])
+        } else {
+            return nil
+        }
+        return parseTimestamp(candidate)
+    }
+
+    private static func isDocumentExchangeLoad(
+        in lines: [Substring],
+        at index: Int,
+        loadingTimestamp: Date?
+    ) -> Bool {
+        guard index > 0 else { return false }
+        let lowerBound = max(0, index - 5)
+        for prevIndex in stride(from: index - 1, through: lowerBound, by: -1) {
+            let prevLine = lines[prevIndex]
+            guard prevLine.contains("Default App: End ExchangeDocument") else { continue }
+            if let loadingTimestamp, let exchangeTimestamp = lineTimestamp(prevLine) {
+                return abs(loadingTimestamp.timeIntervalSince(exchangeTimestamp)) <= 5.0
+            }
+            return true
+        }
+        return false
+    }
+
     static func loadedDocuments(in logText: String, since launchDate: Date) -> [URL] {
         let markers = [
             ": info: Loading document \"",
@@ -325,29 +357,46 @@ enum AbletonSessionDetector {
             "Document: \""
         ]
 
-        return logText.split(separator: "\n", omittingEmptySubsequences: true).reversed().compactMap { rawLine in
-            guard lineMightContainQuotedALS(rawLine.utf8) else { return nil }
+        let hasExchangeDocumentMarkers = logText.contains("Default App: End ExchangeDocument")
+        let lines = logText.split(separator: "\n", omittingEmptySubsequences: true)
+        var results: [URL] = []
+
+        for index in stride(from: lines.count - 1, through: 0, by: -1) {
+            let rawLine = lines[index]
+            guard lineMightContainQuotedALS(rawLine.utf8) else { continue }
             let line = String(rawLine)
+            var matchedMarker: String?
             var matchedMarkerRange: Range<String.Index>?
             for marker in markers {
                 if let range = line.range(of: marker) {
+                    matchedMarker = marker
                     matchedMarkerRange = range
                     break
                 }
             }
-            guard let markerRange = matchedMarkerRange else { return nil }
+            guard let marker = matchedMarker, let markerRange = matchedMarkerRange else { continue }
             let prefix = String(line[..<markerRange.lowerBound]).trimmingCharacters(in: .whitespaces)
             let datePart = prefix.components(separatedBy: ": ").first?.trimmingCharacters(in: .whitespaces) ?? prefix
             let timestamp = parseTimestamp(datePart) ?? parseTimestamp(prefix)
-            if let timestamp, timestamp < launchDate { return nil }
+            if let timestamp, timestamp < launchDate { continue }
+            // Dragging/importing a track, backup, or template .als into an already-open set
+            // logs "Loading document" without a preceding "Default App: End ExchangeDocument".
+            // Only treat "Loading document" as a real set switch when paired with an exchange.
+            if hasExchangeDocumentMarkers,
+               marker.contains("Loading document"),
+               !isDocumentExchangeLoad(in: lines, at: index, loadingTimestamp: timestamp) {
+                continue
+            }
             let pathStart = markerRange.upperBound
-            guard let closingQuote = line[pathStart...].firstIndex(of: "\"") else { return nil }
+            guard let closingQuote = line[pathStart...].firstIndex(of: "\"") else { continue }
             let path = String(line[pathStart..<closingQuote])
             let normalizedPath = path.lowercased()
             guard normalizedPath.hasSuffix(".als"),
-                  !normalizedPath.contains("/user library/defaults/creating tracks/") else { return nil }
-            return URL(fileURLWithPath: path)
+                  !normalizedPath.contains("/user library/defaults/creating tracks/") else { continue }
+            results.append(URL(fileURLWithPath: path))
         }
+
+        return results
     }
 
     private static func recentlyLoadedDocuments(since launchDate: Date, preferredAppURL: URL? = AbletonAppDetector.selectedAppURL()) -> [URL] {

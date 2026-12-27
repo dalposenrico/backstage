@@ -146,6 +146,23 @@ final class AbletonSessionDetectorTests: XCTestCase {
         XCTAssertEqual(docs, ["/Music/Drafts/UpperCaseSet.ALS"])
     }
 
+    func testLogReaderIgnoresImportedALSWithoutExchangeDocument() throws {
+        let launchDate = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-27T16:57:00Z"))
+        let log = """
+        2026-12-27T16:59:20.182290Z: info: Default App: Begin ExchangeDocument
+        2026-12-27T16:59:20.345503Z: info: Default App: End ExchangeDocument
+        2026-12-27T16:59:20.345514Z: info: MemoryUsage: V: 502.3 GB, R: 557.6 MB, P: 0 Bytes
+        2026-12-27T16:59:20.345810Z: info: Loading document "/Users/me/Library/Preferences/Ableton/Live 13.0b32/BaseFiles/Back 2 the Crib - Recuperato.als"
+        2026-12-27T16:59:37.279538Z: info: Default App: Begin ExchangeDocument
+        2026-12-27T16:59:52.482875Z: info: Default App: End ExchangeDocument
+        2026-12-27T17:15:00.000000Z: info: Loading document "/Music/Other Project/Imported Track.als"
+        2026-12-27T21:01:12.118468Z: info: Loading document "/Users/me/Music/Ableton/User Library/TEMPLATES by GENRE/ARRANGE - BASS HOUSE.als"
+        """
+
+        let docs = AbletonSessionDetector.loadedDocuments(in: log, since: launchDate).map(\.path)
+        XCTAssertEqual(docs, ["/Users/me/Library/Preferences/Ableton/Live 13.0b32/BaseFiles/Back 2 the Crib - Recuperato.als"])
+    }
+
     func testBackgroundCGEventTapStartsDisablesAndStopsCleanly() {
         let tap = BackgroundCGEventTap()
         tap.start(
