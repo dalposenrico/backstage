@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 private struct DropboxListResponse: Decodable {
     let entries: [DropboxEntry]
@@ -22,6 +23,7 @@ private struct DropboxEntry: Decodable {
 
 private struct LocalSyncState: Codable {
     var revisions: [String: String] = [:]
+    var partialRevisions: [String: String] = [:]
     var knownTrackIDs: [String]?
     var lastSyncAt: Date?
 }
@@ -29,6 +31,7 @@ private struct LocalSyncState: Codable {
 enum DropboxSyncError: LocalizedError {
     case apiError(Int, String)
     case missingManifest
+    case unexpectedRangeReset
 
     var errorDescription: String? {
         switch self {
@@ -36,67 +39,129 @@ enum DropboxSyncError: LocalizedError {
             return "Dropbox error (\(code)): \(message)"
         case .missingManifest:
             return "Could not find listening-library.json in that Dropbox folder. Run iPhone Sync on your Mac first."
+        case .unexpectedRangeReset:
+            return "Download offset mismatch; retrying file from the start."
         }
     }
 }
 
-/// Streams real byte-level download progress for a single Dropbox file download.
-private final class DropboxDownloadDelegate: NSObject, URLSessionDownloadDelegate {
-    private let onBytesWritten: (Int64, Int64) -> Void
-    private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
-    private var movedTempURL: URL?
+/// Streams bytes directly to a `.part` file on disk so downloads resume from the exact
+/// byte offset after screen locks, app switches, or transient Wi-Fi drops.
+private final class ResumableDropboxDownloadDelegate: NSObject, URLSessionDataDelegate {
+    private let partURL: URL
+    private let requestedOffset: Int64
+    private let onBytesWritten: (Int64) -> Void
 
-    init(onBytesWritten: @escaping (Int64, Int64) -> Void) {
+    private var fileHandle: FileHandle?
+    private var totalWritten: Int64 = 0
+    private var statusCode: Int = 0
+    private var errorBody = Data()
+    private var httpResponse: HTTPURLResponse?
+    private var didFailOpening = false
+    private var continuation: CheckedContinuation<Int, Error>?
+
+    init(
+        partURL: URL,
+        requestedOffset: Int64,
+        onBytesWritten: @escaping (Int64) -> Void
+    ) {
+        self.partURL = partURL
+        self.requestedOffset = requestedOffset
+        self.totalWritten = requestedOffset
         self.onBytesWritten = onBytesWritten
     }
 
-    func start(request: URLRequest) async throws -> (URL, URLResponse) {
-        let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
+    func start(request: URLRequest, session: URLSession) async throws -> (statusCode: Int, errorBody: Data) {
+        defer {
+            try? fileHandle?.close()
+            fileHandle = nil
+        }
         return try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
-            let task = session.downloadTask(with: request)
+            let task = session.dataTask(with: request)
             task.resume()
+        }.asTuple(errorBody: errorBody)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse else {
+            completionHandler(.cancel)
+            return
+        }
+        httpResponse = http
+        statusCode = http.statusCode
+
+        if http.statusCode == 206 {
+            // Partial content: append to existing .part file
+            do {
+                let handle = try FileHandle(forWritingTo: partURL)
+                try handle.seekToEnd()
+                fileHandle = handle
+                totalWritten = requestedOffset
+                completionHandler(.allow)
+            } catch {
+                didFailOpening = true
+                completionHandler(.cancel)
+            }
+        } else if http.statusCode == 200 {
+            // Fresh full response: truncate/create .part from byte 0
+            do {
+                FileManager.default.createFile(atPath: partURL.path, contents: nil)
+                fileHandle = try FileHandle(forWritingTo: partURL)
+                totalWritten = 0
+                onBytesWritten(0)
+                completionHandler(.allow)
+            } catch {
+                didFailOpening = true
+                completionHandler(.cancel)
+            }
+        } else {
+            // Non-2xx (e.g. 416, 401, 500): allow small error body to be collected
+            completionHandler(.allow)
         }
     }
 
-    func urlSession(
-        _ session: URLSession,
-        downloadTask: URLSessionDownloadTask,
-        didWriteData bytesWritten: Int64,
-        totalBytesWritten: Int64,
-        totalBytesExpectedToWrite: Int64
-    ) {
-        onBytesWritten(totalBytesWritten, totalBytesExpectedToWrite)
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        downloadTask: URLSessionDownloadTask,
-        didFinishDownloadingTo location: URL
-    ) {
-        let stableTemp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("gv-dl-\(UUID().uuidString)")
-        do {
-            try FileManager.default.moveItem(at: location, to: stableTemp)
-            movedTempURL = stableTemp
-        } catch {
-            continuation?.resume(throwing: error)
-            continuation = nil
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        if let fileHandle {
+            do {
+                try fileHandle.write(contentsOf: data)
+                totalWritten += Int64(data.count)
+                onBytesWritten(totalWritten)
+            } catch {
+                didFailOpening = true
+                dataTask.cancel()
+            }
+        } else if errorBody.count < 8192 {
+            errorBody.append(data)
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        try? fileHandle?.synchronize()
+        try? fileHandle?.close()
+        fileHandle = nil
+
         guard let continuation else { return }
         self.continuation = nil
+
         if let error {
-            if let movedTempURL { try? FileManager.default.removeItem(at: movedTempURL) }
             continuation.resume(throwing: error)
-        } else if let movedTempURL, let response = task.response {
-            continuation.resume(returning: (movedTempURL, response))
+        } else if didFailOpening {
+            continuation.resume(throwing: DropboxSyncError.apiError(-1, "Could not write partial download to disk."))
         } else {
-            continuation.resume(throwing: DropboxSyncError.apiError(-1, "Download ended without file"))
+            continuation.resume(returning: statusCode)
         }
+    }
+}
+
+private extension Int {
+    func asTuple(errorBody: Data) -> (statusCode: Int, errorBody: Data) {
+        (statusCode: self, errorBody: errorBody)
     }
 }
 
@@ -116,11 +181,21 @@ final class DropboxSyncService: ObservableObject {
     @Published private(set) var totalBytes: Int64 = 0
     @Published private(set) var lastSyncAt: Date?
     @Published private(set) var lastError: String?
+    @Published private(set) var shouldResumeOnForeground = false
 
     let authClient: DropboxAuthClient
     private let localRootURL: URL
     private let syncStateURL: URL
     private weak var notificationManager: NotificationManager?
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private lazy var urlSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.waitsForConnectivity = true
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 600
+        config.httpMaximumConnectionsPerHost = 2
+        return URLSession(configuration: config)
+    }()
 
     init(authClient: DropboxAuthClient, localRootURL: URL, notificationManager: NotificationManager? = nil) {
         self.authClient = authClient
@@ -157,15 +232,28 @@ final class DropboxSyncService: ObservableObject {
     func sync(isBackground: Bool = false, onComplete: @escaping @MainActor () -> Void) async {
         guard !isSyncing else { return }
         isSyncing = true
+        shouldResumeOnForeground = false
         lastError = nil
         progress = 0
         downloadedBytes = 0
         totalBytes = 0
         statusMessage = "Checking Dropbox…"
-        defer { isSyncing = false }
+
+        if !isBackground {
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        beginBackgroundProtection()
+
+        defer {
+            isSyncing = false
+            if !isBackground {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
+            endBackgroundProtection()
+        }
 
         do {
-            let token = try await authClient.validAccessToken()
+            var token = try await authClient.validAccessToken()
             let remoteRoot = normalizedRemoteRoot()
             let entries = try await listAllFiles(at: remoteRoot, token: token)
 
@@ -200,7 +288,15 @@ final class DropboxSyncService: ObservableObject {
             if state.revisions[ListeningSyncManifest.manifestFilename] != manifestEntry.rev
                 || !FileManager.default.fileExists(atPath: localManifestURL.path) {
                 statusMessage = "Downloading library manifest…"
-                try await downloadFile(remotePath: manifestEntry.remotePath, to: localManifestURL, token: token) { _, _ in }
+                try await downloadFileResumable(
+                    relativePath: ListeningSyncManifest.manifestFilename,
+                    remotePath: manifestEntry.remotePath,
+                    remoteRev: manifestEntry.rev,
+                    expectedSize: manifestEntry.size,
+                    to: localManifestURL,
+                    state: &state,
+                    token: token
+                ) { _ in }
                 state.revisions[ListeningSyncManifest.manifestFilename] = manifestEntry.rev
                 saveSyncState(state)
             }
@@ -227,7 +323,6 @@ final class DropboxSyncService: ObservableObject {
                     .filter { !knownSet.contains($0.id) }
                     .map { (title: $0.title, playlistName: $0.playlistName) }
             } else {
-                // First baseline sync: store IDs silently without spamming notifications
                 newTracksToNotify = []
             }
 
@@ -258,22 +353,57 @@ final class DropboxSyncService: ObservableObject {
             let plannedTotalBytes = toDownload.reduce(Int64(0)) { $0 + max(0, $1.size) }
             totalBytes = plannedTotalBytes
 
+            // Account for any already-saved `.part` bytes matching the current remote `rev`
+            let existingPartialBytes = toDownload.reduce(Int64(0)) { sum, item in
+                guard state.partialRevisions[item.relativePath] == item.rev else { return sum }
+                let partURL = localRootURL.appendingPathComponent(item.relativePath + ".part")
+                let sz = (try? partURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
+                return sum + min(sz, item.size)
+            }
+            downloadedBytes = existingPartialBytes
+            if plannedTotalBytes > 0 {
+                progress = min(1.0, Double(existingPartialBytes) / Double(plannedTotalBytes))
+            }
+
             if toDownload.isEmpty {
                 progress = 1
                 statusMessage = "Up to date"
             } else {
                 var completedBytesBeforeCurrent: Int64 = 0
+                var remainingPartialSum = existingPartialBytes
+
                 for (index, item) in toDownload.enumerated() {
                     let filename = (item.relativePath as NSString).lastPathComponent
                     statusMessage = "Downloading \(index + 1)/\(toDownload.count): \(filename)"
                     let destURL = localRootURL.appendingPathComponent(item.relativePath)
                     try FileManager.default.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
+                    // Subtract this file's pre-existing partial bytes from remaining pool before streaming
+                    let itemPartialStart: Int64 = {
+                        guard state.partialRevisions[item.relativePath] == item.rev else { return 0 }
+                        let partURL = URL(fileURLWithPath: destURL.path + ".part")
+                        let sz = (try? partURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
+                        return min(sz, item.size)
+                    }()
+                    remainingPartialSum = max(0, remainingPartialSum - itemPartialStart)
+
+                    // Refresh token if needed during long multi-file syncs
+                    token = try await authClient.validAccessToken()
+
                     let baseBytes = completedBytesBeforeCurrent
-                    try await downloadFile(remotePath: item.remotePath, to: destURL, token: token) { [weak self] fileWritten, _ in
+                    let trailingPartialBytes = remainingPartialSum
+                    try await downloadFileResumableWithRetry(
+                        relativePath: item.relativePath,
+                        remotePath: item.remotePath,
+                        remoteRev: item.rev,
+                        expectedSize: item.size,
+                        to: destURL,
+                        state: &state,
+                        token: token
+                    ) { [weak self] fileTotalBytes in
                         Task { @MainActor [weak self] in
                             guard let self else { return }
-                            let currentTotal = baseBytes + fileWritten
+                            let currentTotal = baseBytes + fileTotalBytes + trailingPartialBytes
                             self.downloadedBytes = min(currentTotal, max(self.totalBytes, currentTotal))
                             if self.totalBytes > 0 {
                                 self.progress = min(1.0, Double(currentTotal) / Double(self.totalBytes))
@@ -282,19 +412,23 @@ final class DropboxSyncService: ObservableObject {
                     }
 
                     completedBytesBeforeCurrent += max(0, item.size)
-                    downloadedBytes = min(completedBytesBeforeCurrent, max(totalBytes, completedBytesBeforeCurrent))
+                    downloadedBytes = min(completedBytesBeforeCurrent + remainingPartialSum, max(totalBytes, completedBytesBeforeCurrent))
                     progress = totalBytes > 0
-                        ? min(1.0, Double(completedBytesBeforeCurrent) / Double(totalBytes))
+                        ? min(1.0, Double(completedBytesBeforeCurrent + remainingPartialSum) / Double(totalBytes))
                         : Double(index + 1) / Double(toDownload.count)
 
                     state.revisions[item.relativePath] = item.rev
+                    state.partialRevisions.removeValue(forKey: item.relativePath)
                     saveSyncState(state)
+
+                    // Make each finished track playable immediately even if later tracks are still downloading
+                    onComplete()
                 }
                 progress = 1
                 statusMessage = "Synced \(toDownload.count) updated file(s)"
             }
 
-            // Prune stale local files strictly inside audio/ and artwork/
+            // Prune stale local files strictly inside audio/ and artwork/ (preserving active .part files)
             pruneUnusedFiles(in: localRootURL.appendingPathComponent("audio", isDirectory: true), prefix: "audio/", keeping: neededRelativePaths)
             pruneUnusedFiles(in: localRootURL.appendingPathComponent("artwork", isDirectory: true), prefix: "artwork/", keeping: neededRelativePaths)
 
@@ -304,15 +438,18 @@ final class DropboxSyncService: ObservableObject {
             lastSyncAt = state.lastSyncAt
             onComplete()
 
-            // Notify when genuinely new tracks appeared (especially useful on background refresh)
             if !newTracksToNotify.isEmpty {
                 await notificationManager?.notifyNewTracks(newTracksToNotify)
             } else if isBackground {
-                // Keep quiet when nothing changed in background
                 statusMessage = "Up to date"
             }
         } catch {
-            lastError = error.localizedDescription
+            if Self.isTransientNetworkError(error) {
+                shouldResumeOnForeground = true
+                lastError = "Connessione interrotta — i byte scaricati sono salvati. Ritorna nell'app o premi Sync per continuare."
+            } else {
+                lastError = error.localizedDescription
+            }
             statusMessage = ""
         }
     }
@@ -383,6 +520,37 @@ final class DropboxSyncService: ObservableObject {
         }
     }
 
+    // MARK: - Background Protection
+
+    private func beginBackgroundProtection() {
+        endBackgroundProtection()
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "ListeningDropboxSync") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.endBackgroundProtection()
+            }
+        }
+    }
+
+    private func endBackgroundProtection() {
+        if backgroundTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTaskID)
+            backgroundTaskID = .invalid
+        }
+    }
+
+    private static func isTransientNetworkError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        guard ns.domain == NSURLErrorDomain else { return false }
+        let transientCodes: Set<Int> = [
+            NSURLErrorNetworkConnectionLost,
+            NSURLErrorTimedOut,
+            NSURLErrorNotConnectedToInternet,
+            NSURLErrorCannotConnectToHost,
+            NSURLErrorDataNotAllowed
+        ]
+        return transientCodes.contains(ns.code)
+    }
+
     // MARK: - Dropbox HTTP Helpers
 
     private func listAllFiles(at path: String, token: String) async throws -> [DropboxEntry] {
@@ -414,7 +582,7 @@ final class DropboxSyncService: ObservableObject {
     }
 
     private func performJSONRequest<T: Decodable>(_ request: URLRequest) async throws -> T {
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await urlSession.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw DropboxSyncError.apiError(-1, "Invalid server response")
         }
@@ -425,35 +593,123 @@ final class DropboxSyncService: ObservableObject {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    private func downloadFile(
+    private func downloadFileResumableWithRetry(
+        relativePath: String,
         remotePath: String,
+        remoteRev: String,
+        expectedSize: Int64,
         to destinationURL: URL,
+        state: inout LocalSyncState,
         token: String,
-        onProgress: @escaping (Int64, Int64) -> Void
+        onBytes: @escaping (Int64) -> Void
     ) async throws {
+        var lastError: Error?
+        for attempt in 0..<4 {
+            do {
+                try await downloadFileResumable(
+                    relativePath: relativePath,
+                    remotePath: remotePath,
+                    remoteRev: remoteRev,
+                    expectedSize: expectedSize,
+                    to: destinationURL,
+                    state: &state,
+                    token: token,
+                    onBytes: onBytes
+                )
+                return
+            } catch {
+                lastError = error
+                guard Self.isTransientNetworkError(error), attempt < 3 else {
+                    throw error
+                }
+                let delaySeconds = UInt64(attempt + 1)
+                statusMessage = "Connessione persa, riprendo… (\(attempt + 1)/3)"
+                try? await Task.sleep(nanoseconds: delaySeconds * 1_500_000_000)
+            }
+        }
+        if let lastError { throw lastError }
+    }
+
+    private func downloadFileResumable(
+        relativePath: String,
+        remotePath: String,
+        remoteRev: String,
+        expectedSize: Int64,
+        to destinationURL: URL,
+        state: inout LocalSyncState,
+        token: String,
+        onBytes: @escaping (Int64) -> Void
+    ) async throws {
+        let fm = FileManager.default
+        let partURL = URL(fileURLWithPath: destinationURL.path + ".part")
+
+        // Discard stale partial file if the remote revision changed
+        if let savedPartialRev = state.partialRevisions[relativePath], savedPartialRev != remoteRev {
+            try? fm.removeItem(at: partURL)
+            state.partialRevisions.removeValue(forKey: relativePath)
+        }
+
+        var existingOffset: Int64 = 0
+        if fm.fileExists(atPath: partURL.path),
+           let size = (try? partURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+            existingOffset = Int64(size)
+            if expectedSize > 0 && existingOffset > expectedSize {
+                try? fm.removeItem(at: partURL)
+                existingOffset = 0
+            }
+        }
+
+        // If the `.part` file already reached the exact expected byte count, finalize immediately
+        if expectedSize > 0 && existingOffset == expectedSize && state.partialRevisions[relativePath] == remoteRev {
+            try finalizePartialFile(partURL: partURL, to: destinationURL, fileManager: fm)
+            onBytes(expectedSize)
+            return
+        }
+
+        state.partialRevisions[relativePath] = remoteRev
+        saveSyncState(state)
+
         var request = URLRequest(url: URL(string: "https://content.dropboxapi.com/2/files/download")!)
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue(Self.asciiSafeDropboxArg(["path": remotePath]), forHTTPHeaderField: "Dropbox-API-Arg")
-
-        let delegate = DropboxDownloadDelegate(onBytesWritten: onProgress)
-        let (tempURL, response) = try await delegate.start(request: request)
-        defer { try? FileManager.default.removeItem(at: tempURL) }
-
-        guard let http = response as? HTTPURLResponse else {
-            throw DropboxSyncError.apiError(-1, "Invalid download response")
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            let errData = (try? Data(contentsOf: tempURL)) ?? Data()
-            let message = String(data: errData, encoding: .utf8) ?? "Download failed"
-            throw DropboxSyncError.apiError(http.statusCode, message)
+        if existingOffset > 0 {
+            request.setValue("bytes=\(existingOffset)-", forHTTPHeaderField: "Range")
         }
 
-        let fm = FileManager.default
+        let delegate = ResumableDropboxDownloadDelegate(
+            partURL: partURL,
+            requestedOffset: existingOffset,
+            onBytesWritten: onBytes
+        )
+        let result = try await delegate.start(request: request, session: urlSession)
+
+        if result.statusCode == 416 {
+            let finalSize = (try? partURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
+            if expectedSize > 0 && finalSize >= expectedSize {
+                try finalizePartialFile(partURL: partURL, to: destinationURL, fileManager: fm)
+                onBytes(expectedSize)
+                return
+            }
+            try? fm.removeItem(at: partURL)
+            state.partialRevisions.removeValue(forKey: relativePath)
+            saveSyncState(state)
+            throw DropboxSyncError.unexpectedRangeReset
+        }
+
+        guard (200..<300).contains(result.statusCode) else {
+            let message = String(data: result.errorBody, encoding: .utf8) ?? "Download failed"
+            throw DropboxSyncError.apiError(result.statusCode, message)
+        }
+
+        try finalizePartialFile(partURL: partURL, to: destinationURL, fileManager: fm)
+    }
+
+    private func finalizePartialFile(partURL: URL, to destinationURL: URL, fileManager fm: FileManager) throws {
         if fm.fileExists(atPath: destinationURL.path) {
-            _ = try fm.replaceItemAt(destinationURL, withItemAt: tempURL)
+            _ = try fm.replaceItemAt(destinationURL, withItemAt: partURL)
         } else {
-            try fm.moveItem(at: tempURL, to: destinationURL)
+            try fm.moveItem(at: partURL, to: destinationURL)
         }
     }
 
@@ -487,7 +743,9 @@ final class DropboxSyncService: ObservableObject {
         }
         let keepingLower = Set(keeping.map { $0.lowercased() })
         for item in items {
-            let rel = (prefix + item.lastPathComponent).lowercased()
+            let name = item.lastPathComponent
+            let baseName = name.hasSuffix(".part") ? String(name.dropLast(5)) : name
+            let rel = (prefix + baseName).lowercased()
             if !keepingLower.contains(rel) {
                 try? fm.removeItem(at: item)
             }

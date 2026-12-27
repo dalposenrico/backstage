@@ -43,6 +43,12 @@ struct ListeningApp: App {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background, notificationManager.isEnabled, authClient.isConnected {
                 NotificationManager.scheduleBackgroundRefresh()
+            } else if newPhase == .active, syncService.shouldResumeOnForeground, authClient.isConnected {
+                Task {
+                    await syncService.sync {
+                        libraryStore.reload()
+                    }
+                }
             }
         }
         .backgroundTask(.appRefresh(NotificationManager.refreshTaskIdentifier)) {

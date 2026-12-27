@@ -622,6 +622,9 @@ final class ListeningSyncStore: ObservableObject {
             self.destinationPath = nil
         }
         self.autoSyncEnabled = defaults.bool(forKey: Self.autoSyncDefaultsKey)
+        if self.destinationPath != nil {
+            refreshCloudUploadStatus(pollUntilComplete: true)
+        }
     }
 
     var destinationURL: URL? {
@@ -760,28 +763,29 @@ final class ListeningSyncStore: ObservableObject {
         lastErrorMessage = nil
 
         Task.detached(priority: .utility) { [weak self] in
+            let syncRef = self
             do {
                 let summary = try ListeningSyncExporter.export(
                     folders: folders,
                     playlists: playlistInputs,
                     to: destinationURL,
                     onProgress: { progress in
-                        Task { @MainActor [weak self] in
-                            self?.exportProgress = progress
+                        Task { @MainActor in
+                            syncRef?.exportProgress = progress
                         }
                     }
                 )
-                await MainActor.run { [weak self] in
-                    self?.lastSummary = summary
-                    self?.exportProgress = nil
-                    self?.isSyncing = false
-                    self?.refreshCloudUploadStatus(pollUntilComplete: true)
+                await MainActor.run {
+                    syncRef?.lastSummary = summary
+                    syncRef?.exportProgress = nil
+                    syncRef?.isSyncing = false
+                    syncRef?.refreshCloudUploadStatus(pollUntilComplete: true)
                 }
             } catch {
-                await MainActor.run { [weak self] in
-                    self?.lastErrorMessage = error.localizedDescription
-                    self?.exportProgress = nil
-                    self?.isSyncing = false
+                await MainActor.run {
+                    syncRef?.lastErrorMessage = error.localizedDescription
+                    syncRef?.exportProgress = nil
+                    syncRef?.isSyncing = false
                 }
             }
         }
