@@ -1,0 +1,525 @@
+import CryptoKit
+import Foundation
+import SwiftUI
+
+// MARK: - Portable Sync Manifest (Schema v1)
+
+struct ListeningSyncManifest: Codable, Equatable {
+    static let currentSchemaVersion = 1
+    static let manifestFilename = "listening-library.json"
+
+    let schemaVersion: Int
+    let exportedAt: Date
+    let folders: [ListeningSyncFolder]
+    let playlists: [ListeningSyncPlaylist]
+}
+
+struct ListeningSyncFolder: Codable, Equatable, Identifiable {
+    let id: UUID
+    let name: String
+    let parentFolderID: UUID?
+    let isPinned: Bool
+    let createdAt: Date
+    let updatedAt: Date
+}
+
+struct ListeningSyncCover: Codable, Equatable {
+    let imageRelativePath: String?
+    let gradientID: String
+    let cropPosition: String
+}
+
+struct ListeningSyncTrack: Codable, Equatable, Identifiable {
+    let id: UUID
+    let title: String
+    let audioRelativePath: String
+    let fileExtension: String
+    let fileSizeBytes: Int64?
+    let duration: TimeInterval?
+    let bpm: Double?
+    let key: String?
+    let notes: String
+    let isFavorite: Bool
+    let addedAt: Date
+}
+
+struct ListeningSyncPlaylist: Codable, Equatable, Identifiable {
+    let id: UUID
+    let name: String
+    let subtitle: String
+    let folderID: UUID?
+    let isPinned: Bool
+    let cover: ListeningSyncCover
+    let tracks: [ListeningSyncTrack]
+    let createdAt: Date
+    let updatedAt: Date
+}
+
+// MARK: - Exporter Inputs & Summary
+
+struct ListeningSyncPlaylistInput: Sendable {
+    let playlist: ListeningPlaylist
+    let artworkSourceURL: URL?
+    let resolvedTrackMeta: [UUID: (bpm: Double?, key: String?)]
+}
+
+struct ListeningSyncSummary: Equatable, Sendable {
+    let destinationURL: URL
+    let folderCount: Int
+    let playlistCount: Int
+    let trackCount: Int
+    let copiedAudioCount: Int
+    let skippedAudioCount: Int
+    let copiedArtworkCount: Int
+    let prunedFileCount: Int
+    let missingTrackTitles: [String]
+    let totalAudioBytes: Int64
+    let exportedAt: Date
+
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: totalAudioBytes, countStyle: .file)
+    }
+}
+
+enum ListeningSyncError: LocalizedError {
+    case noDestinationFolder
+    case destinationUnwritable(URL, Error)
+
+    var errorDescription: String? {
+        switch self {
+        case .noDestinationFolder:
+            return "Choose a Dropbox folder for Listening sync first."
+        case .destinationUnwritable(let url, let underlying):
+            return "Cannot write to \(url.path): \(underlying.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - Background Exporter
+
+enum ListeningSyncExporter {
+    static let audioFolderName = "audio"
+    static let artworkFolderName = "artwork"
+
+    static func makeEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+
+    static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
+    /// Produces a deterministic, filesystem-safe relative filename inside `audio/`
+    /// so duplicate references to the same source audio share a single synced copy.
+    static func audioRelativePath(forSourcePath sourcePath: String) -> String {
+        let standardized = URL(fileURLWithPath: sourcePath).standardizedFileURL.path
+        let digest = SHA256.hash(data: Data(standardized.utf8))
+        let hashPrefix = digest.prefix(6).map { String(format: "%02x", $0) }.joined()
+
+        let sourceURL = URL(fileURLWithPath: standardized)
+        let ext = sourceURL.pathExtension.lowercased()
+        let rawBase = sourceURL.deletingPathExtension().lastPathComponent
+        let sanitized = sanitizeFilenameComponent(rawBase)
+        let base = sanitized.isEmpty ? "track" : String(sanitized.prefix(64))
+
+        if ext.isEmpty {
+            return "\(audioFolderName)/\(hashPrefix)-\(base)"
+        }
+        return "\(audioFolderName)/\(hashPrefix)-\(base).\(ext)"
+    }
+
+    static func sanitizeFilenameComponent(_ raw: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_ "))
+        let filtered = raw.unicodeScalars.map { scalar -> Character in
+            allowed.contains(scalar) ? Character(scalar) : "-"
+        }
+        let collapsed = String(filtered)
+            .split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" })
+            .joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".-_ "))
+        return collapsed
+    }
+
+    /// Exports only Listening folders, playlists, cover images, and referenced audio copies
+    /// into `destinationURL`. Source music files are strictly read-only and never altered.
+    static func export(
+        folders: [ListeningFolder],
+        playlists: [ListeningSyncPlaylistInput],
+        to destinationURL: URL,
+        now: Date = Date()
+    ) throws -> ListeningSyncSummary {
+        let fm = FileManager.default
+        let audioDir = destinationURL.appendingPathComponent(audioFolderName, isDirectory: true)
+        let artworkDir = destinationURL.appendingPathComponent(artworkFolderName, isDirectory: true)
+
+        do {
+            try fm.createDirectory(at: destinationURL, withIntermediateDirectories: true)
+            try fm.createDirectory(at: audioDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: artworkDir, withIntermediateDirectories: true)
+        } catch {
+            throw ListeningSyncError.destinationUnwritable(destinationURL, error)
+        }
+
+        var referencedAudioFiles = Set<String>()
+        var referencedArtworkFiles = Set<String>()
+        var copiedAudioPaths = Set<String>()
+        var skippedAudioPaths = Set<String>()
+        var copiedArtworkPaths = Set<String>()
+        var missingTitles: [String] = []
+        var totalAudioBytes: Int64 = 0
+        var totalExportedTracks = 0
+
+        let syncFolders = folders.map { folder in
+            ListeningSyncFolder(
+                id: folder.id,
+                name: folder.name,
+                parentFolderID: folder.parentFolderID,
+                isPinned: folder.isPinned,
+                createdAt: folder.createdAt,
+                updatedAt: folder.updatedAt
+            )
+        }
+
+        var syncPlaylists: [ListeningSyncPlaylist] = []
+        syncPlaylists.reserveCapacity(playlists.count)
+
+        for input in playlists {
+            let playlist = input.playlist
+
+            // Cover artwork copy (read-only from app support)
+            var imageRelativePath: String?
+            if let sourceArtURL = input.artworkSourceURL,
+               fm.fileExists(atPath: sourceArtURL.path) {
+                let filename = sourceArtURL.lastPathComponent
+                let relPath = "\(artworkFolderName)/\(filename)"
+                let destArtURL = destinationURL.appendingPathComponent(relPath)
+                referencedArtworkFiles.insert(filename)
+
+                if !copiedArtworkPaths.contains(relPath) {
+                    let didCopy = try copyFileIfNeeded(from: sourceArtURL, to: destArtURL, fileManager: fm)
+                    if didCopy {
+                        copiedArtworkPaths.insert(relPath)
+                    }
+                }
+                imageRelativePath = relPath
+            }
+
+            let cover = ListeningSyncCover(
+                imageRelativePath: imageRelativePath,
+                gradientID: playlist.cover.gradientID,
+                cropPosition: playlist.cover.cropPosition.rawValue
+            )
+
+            // Tracks
+            var syncTracks: [ListeningSyncTrack] = []
+            for track in playlist.tracks {
+                let sourceURL = URL(fileURLWithPath: track.filePath).standardizedFileURL
+                guard fm.fileExists(atPath: sourceURL.path) else {
+                    missingTitles.append(track.title)
+                    continue
+                }
+
+                let relAudioPath = audioRelativePath(forSourcePath: sourceURL.path)
+                let filename = (relAudioPath as NSString).lastPathComponent
+                let destAudioURL = destinationURL.appendingPathComponent(relAudioPath)
+                referencedAudioFiles.insert(filename)
+
+                if !copiedAudioPaths.contains(relAudioPath) && !skippedAudioPaths.contains(relAudioPath) {
+                    let didCopy = try copyFileIfNeeded(from: sourceURL, to: destAudioURL, fileManager: fm)
+                    if didCopy {
+                        copiedAudioPaths.insert(relAudioPath)
+                    } else {
+                        skippedAudioPaths.insert(relAudioPath)
+                    }
+                }
+
+                let fileSize = (try? destAudioURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+                    ?? (try? sourceURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+
+                let resolved = input.resolvedTrackMeta[track.id]
+                let bpm = resolved?.bpm ?? track.customBpm
+                let key = resolved?.key ?? track.customKey
+
+                syncTracks.append(ListeningSyncTrack(
+                    id: track.id,
+                    title: track.title,
+                    audioRelativePath: relAudioPath,
+                    fileExtension: sourceURL.pathExtension.lowercased(),
+                    fileSizeBytes: fileSize,
+                    duration: track.cachedDuration,
+                    bpm: bpm,
+                    key: key,
+                    notes: track.notes,
+                    isFavorite: track.isFavorite,
+                    addedAt: track.addedAt
+                ))
+                totalExportedTracks += 1
+            }
+
+            syncPlaylists.append(ListeningSyncPlaylist(
+                id: playlist.id,
+                name: playlist.name,
+                subtitle: playlist.subtitle,
+                folderID: playlist.folderID,
+                isPinned: playlist.isPinned,
+                cover: cover,
+                tracks: syncTracks,
+                createdAt: playlist.createdAt,
+                updatedAt: playlist.updatedAt
+            ))
+        }
+
+        // Prune stale files strictly inside <destinationURL>/audio and <destinationURL>/artwork
+        var prunedCount = 0
+        prunedCount += pruneUnreferencedFiles(in: audioDir, keeping: referencedAudioFiles, fileManager: fm)
+        prunedCount += pruneUnreferencedFiles(in: artworkDir, keeping: referencedArtworkFiles, fileManager: fm)
+
+        // Compute unique synced audio size
+        for filename in referencedAudioFiles {
+            let url = audioDir.appendingPathComponent(filename)
+            if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+                totalAudioBytes += Int64(size)
+            }
+        }
+
+        // Write manifest atomically
+        let manifest = ListeningSyncManifest(
+            schemaVersion: ListeningSyncManifest.currentSchemaVersion,
+            exportedAt: now,
+            folders: syncFolders,
+            playlists: syncPlaylists
+        )
+        let manifestURL = destinationURL.appendingPathComponent(ListeningSyncManifest.manifestFilename)
+        let data = try makeEncoder().encode(manifest)
+        try data.write(to: manifestURL, options: .atomic)
+
+        return ListeningSyncSummary(
+            destinationURL: destinationURL,
+            folderCount: syncFolders.count,
+            playlistCount: syncPlaylists.count,
+            trackCount: totalExportedTracks,
+            copiedAudioCount: copiedAudioPaths.count,
+            skippedAudioCount: skippedAudioPaths.count,
+            copiedArtworkCount: copiedArtworkPaths.count,
+            prunedFileCount: prunedCount,
+            missingTrackTitles: missingTitles,
+            totalAudioBytes: totalAudioBytes,
+            exportedAt: now
+        )
+    }
+
+    /// Returns true if the file was copied, false if the existing copy already matched size & mtime.
+    private static func copyFileIfNeeded(
+        from sourceURL: URL,
+        to destinationURL: URL,
+        fileManager fm: FileManager
+    ) throws -> Bool {
+        let sourceValues = try sourceURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let sourceSize = sourceValues.fileSize
+        let sourceDate = sourceValues.contentModificationDate
+
+        if fm.fileExists(atPath: destinationURL.path),
+           let destValues = try? destinationURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+           let sourceSize, let destSize = destValues.fileSize, sourceSize == destSize,
+           let sourceDate, let destDate = destValues.contentModificationDate,
+           abs(sourceDate.timeIntervalSince(destDate)) < 2.0 {
+            return false
+        }
+
+        let tempURL = destinationURL.deletingLastPathComponent()
+            .appendingPathComponent(".\(destinationURL.lastPathComponent).tmp-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tempURL) }
+
+        try fm.copyItem(at: sourceURL, to: tempURL)
+        if fm.fileExists(atPath: destinationURL.path) {
+            _ = try fm.replaceItemAt(destinationURL, withItemAt: tempURL)
+        } else {
+            try fm.moveItem(at: tempURL, to: destinationURL)
+        }
+
+        // Preserve modification date so future incremental syncs accurately skip unchanged files.
+        if let sourceDate {
+            try? fm.setAttributes([.modificationDate: sourceDate], ofItemAtPath: destinationURL.path)
+        }
+        return true
+    }
+
+    private static func pruneUnreferencedFiles(
+        in directory: URL,
+        keeping validFilenames: Set<String>,
+        fileManager fm: FileManager
+    ) -> Int {
+        guard let entries = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+
+        var removed = 0
+        for url in entries {
+            let name = url.lastPathComponent
+            guard !validFilenames.contains(name) else { continue }
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+            if (try? fm.removeItem(at: url)) != nil {
+                removed += 1
+            }
+        }
+        return removed
+    }
+}
+
+// MARK: - ListeningSyncStore
+
+@MainActor
+final class ListeningSyncStore: ObservableObject {
+    static let folderPathDefaultsKey = "listeningDropboxSyncFolderPath"
+    static let autoSyncDefaultsKey = "listeningDropboxAutoSync"
+    static let defaultFolderName = "goodvibrations Listening"
+
+    @Published private(set) var destinationPath: String?
+    @Published var autoSyncEnabled: Bool {
+        didSet {
+            defaults.set(autoSyncEnabled, forKey: Self.autoSyncDefaultsKey)
+        }
+    }
+    @Published private(set) var isSyncing = false
+    @Published private(set) var lastSummary: ListeningSyncSummary?
+    @Published private(set) var lastErrorMessage: String?
+
+    private let defaults: UserDefaults
+    private var debounceTask: Task<Void, Never>?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let savedPath = defaults.string(forKey: Self.folderPathDefaultsKey)
+        if let savedPath, !savedPath.isEmpty {
+            self.destinationPath = savedPath
+        } else if let root = DropboxManager.shared.dropboxRootURL {
+            self.destinationPath = root.appendingPathComponent(Self.defaultFolderName, isDirectory: true).path
+        } else {
+            self.destinationPath = nil
+        }
+        self.autoSyncEnabled = defaults.bool(forKey: Self.autoSyncDefaultsKey)
+    }
+
+    var destinationURL: URL? {
+        guard let destinationPath, !destinationPath.isEmpty else { return nil }
+        return URL(fileURLWithPath: destinationPath, isDirectory: true)
+    }
+
+    var isInsideDropbox: Bool {
+        guard let url = destinationURL else { return false }
+        return DropboxManager.shared.isUnderDropbox(url: url)
+    }
+
+    func chooseDestinationFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Use Folder"
+        panel.message = "Choose your Dropbox App Folder (e.g. Dropbox/Apps/<YourApp> or Dropbox/Applicazioni/<YourApp>) for Listening sync."
+        if let current = destinationURL {
+            panel.directoryURL = current.deletingLastPathComponent()
+        } else if let root = DropboxManager.shared.dropboxRootURL {
+            panel.directoryURL = root
+        }
+
+        if panel.runModal() == .OK, let url = panel.url {
+            setDestinationURL(url)
+        }
+    }
+
+    func setDestinationURL(_ url: URL) {
+        destinationPath = url.path
+        defaults.set(url.path, forKey: Self.folderPathDefaultsKey)
+        lastErrorMessage = nil
+    }
+
+    func resetToDefaultDropboxFolder() {
+        guard let root = DropboxManager.shared.dropboxRootURL else { return }
+        setDestinationURL(root.appendingPathComponent(Self.defaultFolderName, isDirectory: true))
+    }
+
+    func revealDestinationInFinder() {
+        guard let url = destinationURL else { return }
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        FinderPresenter.reveal(url)
+    }
+
+    func scheduleAutoSyncIfEnabled(
+        listeningStore: ListeningStore,
+        projects: [Project],
+        metadataStore: ProjectMetadataStore
+    ) {
+        guard autoSyncEnabled, destinationURL != nil else { return }
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            self?.syncNow(
+                listeningStore: listeningStore,
+                projects: projects,
+                metadataStore: metadataStore
+            )
+        }
+    }
+
+    func syncNow(
+        listeningStore: ListeningStore,
+        projects: [Project],
+        metadataStore: ProjectMetadataStore
+    ) {
+        guard !isSyncing else { return }
+        guard let destinationURL else {
+            lastErrorMessage = ListeningSyncError.noDestinationFolder.localizedDescription
+            return
+        }
+
+        let folders = listeningStore.folders
+        let playlistInputs = listeningStore.playlists.map { playlist -> ListeningSyncPlaylistInput in
+            var metaMap: [UUID: (bpm: Double?, key: String?)] = [:]
+            for track in playlist.tracks {
+                let project = listeningStore.linkedProject(for: track, in: projects)
+                let bpm = project?.bpm ?? track.customBpm
+                let key = project.flatMap { metadataStore.metadata(for: $0).musicalKey ?? $0.key } ?? track.customKey
+                metaMap[track.id] = (bpm: bpm, key: key)
+            }
+            return ListeningSyncPlaylistInput(
+                playlist: playlist,
+                artworkSourceURL: listeningStore.artworkFileURL(for: playlist),
+                resolvedTrackMeta: metaMap
+            )
+        }
+
+        isSyncing = true
+        lastErrorMessage = nil
+
+        Task.detached(priority: .utility) {
+            do {
+                let summary = try ListeningSyncExporter.export(
+                    folders: folders,
+                    playlists: playlistInputs,
+                    to: destinationURL
+                )
+                await MainActor.run { [weak self] in
+                    self?.lastSummary = summary
+                    self?.isSyncing = false
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.lastErrorMessage = error.localizedDescription
+                    self?.isSyncing = false
+                }
+            }
+        }
+    }
+}

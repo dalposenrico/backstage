@@ -246,6 +246,7 @@ final class ListeningStore: ObservableObject {
     private let artworkDirectory: URL
     private let imageCache = NSCache<NSURL, NSImage>()
     private var activeDurationTasks: Set<UUID> = []
+    var onLibraryPersisted: (() -> Void)?
 
     init(storageURL: URL? = nil, artworkDirectory: URL? = nil) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -610,6 +611,12 @@ final class ListeningStore: ObservableObject {
 
     // MARK: - Playlist Cover Artwork
 
+    func artworkFileURL(for playlist: ListeningPlaylist) -> URL? {
+        guard let filename = playlist.cover.imageFilename else { return nil }
+        let url = artworkDirectory.appendingPathComponent(filename)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
     func artworkImage(for playlist: ListeningPlaylist) -> NSImage? {
         guard let filename = playlist.cover.imageFilename else { return nil }
         let url = artworkDirectory.appendingPathComponent(filename)
@@ -943,5 +950,6 @@ final class ListeningStore: ObservableObject {
         let payload = ListeningLibraryPayload(folders: folders, playlists: playlists)
         guard let data = try? JSONEncoder().encode(payload) else { return }
         try? data.write(to: storageURL, options: .atomic)
+        onLibraryPersisted?()
     }
 }

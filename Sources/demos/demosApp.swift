@@ -45,6 +45,7 @@ struct demosApp: App {
     @StateObject private var launcherStore = QuickLauncherStore()
     @StateObject private var pluginCloser = PluginCloserManager()
     @StateObject private var listeningStore = ListeningStore()
+    @StateObject private var listeningSync = ListeningSyncStore()
     @Environment(\.openWindow) private var openWindow
     @AppStorage(ProjectDockSizing.storageKey) private var projectDockHeight = ProjectDockSizing.defaultHeight
 
@@ -76,6 +77,21 @@ struct demosApp: App {
                 .environmentObject(launcherStore)
                 .environmentObject(pluginCloser)
                 .environmentObject(listeningStore)
+                .environmentObject(listeningSync)
+                .onAppear {
+                    let syncRef = listeningSync
+                    let listeningRef = listeningStore
+                    let storeRef = store
+                    let metadataRef = projectMetadata
+                    listeningRef.onLibraryPersisted = { [weak syncRef, weak listeningRef, weak storeRef, weak metadataRef] in
+                        guard let syncRef, let listeningRef, let storeRef, let metadataRef else { return }
+                        syncRef.scheduleAutoSyncIfEnabled(
+                            listeningStore: listeningRef,
+                            projects: storeRef.projects,
+                            metadataStore: metadataRef
+                        )
+                    }
+                }
         }
         .defaultSize(width: 1100, height: 680)
         .commands {
@@ -157,6 +173,8 @@ struct demosApp: App {
                 .environmentObject(launcherStore)
                 .environmentObject(pluginCloser)
                 .environmentObject(listeningStore)
+                .environmentObject(listeningSync)
+                .environmentObject(projectMetadata)
         }
         .defaultSize(width: 1120, height: 720)
 
@@ -218,6 +236,7 @@ struct demosApp: App {
                 .environmentObject(launcherStore)
                 .environmentObject(pluginCloser)
                 .environmentObject(listeningStore)
+                .environmentObject(listeningSync)
                 .environmentObject(projectMetadata)
                 .environmentObject(projectTodos)
         }
@@ -235,6 +254,8 @@ struct demosApp: App {
                 .environmentObject(launcherStore)
                 .environmentObject(pluginCloser)
                 .environmentObject(listeningStore)
+                .environmentObject(listeningSync)
+                .environmentObject(projectMetadata)
                 .environmentObject(projectArtwork)
         }
 

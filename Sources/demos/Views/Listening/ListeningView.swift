@@ -17,11 +17,14 @@ struct ListeningView: View, Equatable {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var player: AudioPlayer
     @EnvironmentObject private var listeningStore: ListeningStore
+    @EnvironmentObject private var listeningSync: ListeningSyncStore
+    @EnvironmentObject private var metadataStore: ProjectMetadataStore
 
     @State private var currentFolderID: UUID? = nil
     @State private var selectedPlaylistID: UUID? = nil
     @State private var searchQuery = ""
     @State private var sortOrder: ListeningSortOrder = .recentlyUpdated
+    @State private var showingSyncPopover = false
 
     @State private var hoveredFolderID: UUID?
     @State private var hoveredPlaylistID: UUID?
@@ -317,6 +320,38 @@ struct ListeningView: View, Equatable {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+
+                // iPhone Dropbox Sync
+                Button {
+                    showingSyncPopover.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        if listeningSync.isSyncing {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.6)
+                        } else {
+                            Image(systemName: "iphone.gen3")
+                                .font(.system(size: 11))
+                        }
+                        Text("iPhone")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundColor(.primaryText)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.subtleBorder, lineWidth: 0.7))
+                }
+                .buttonStyle(.plain)
+                .help("Sync Listening library to Dropbox for iPhone")
+                .popover(isPresented: $showingSyncPopover, arrowEdge: .bottom) {
+                    ListeningSyncPopover()
+                        .environmentObject(store)
+                        .environmentObject(listeningStore)
+                        .environmentObject(metadataStore)
+                        .environmentObject(listeningSync)
+                }
 
                 // Quick actions
                 Button {
