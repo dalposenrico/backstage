@@ -312,4 +312,111 @@ final class ListeningStoreTests: XCTestCase {
             [added[1].id, added[3].id, added[4].id, added[0].id, added[2].id]
         )
     }
+
+    func testLegacyPlaylistJSONDecodesWithoutDefaultProjectFields() throws {
+        let legacyJSON = """
+        {
+          "folders": [],
+          "playlists": [
+            {
+              "id": "\(UUID().uuidString)",
+              "name": "Legacy Playlist",
+              "subtitle": "",
+              "isPinned": false,
+              "cover": { "gradientID": "obsidian", "cropPosition": "center" },
+              "tracks": [],
+              "createdAt": 0,
+              "updatedAt": 0
+            }
+          ]
+        }
+        """
+        try Data(legacyJSON.utf8).write(to: storageURL)
+
+        let store = makeStore()
+        let playlist = try XCTUnwrap(store.playlists.first)
+        XCTAssertNil(playlist.defaultProjectPath)
+        XCTAssertTrue(playlist.ignoredAutoAddPaths.isEmpty)
+    }
+
+    func testDefaultProjectAutoAddRespectsDuplicatesAndManualRemoval() throws {
+        let store = makeStore()
+        let projectA = try makeProject(name: "Sketches A")
+        let export1 = projectA.folderURL.appendingPathComponent("sketch_1.wav")
+        let export2 = projectA.folderURL.appendingPathComponent("sketch_2.wav")
+        try Data("RIFF1111".utf8).write(to: export1)
+        try Data("RIFF2222".utf8).write(to: export2)
+
+        let t1 = Track(url: export1, modificationDate: Date(timeIntervalSince1970: 100), creationDate: Date(timeIntervalSince1970: 100), relativeFolder: "")
+        let t2 = Track(url: export2, modificationDate: Date(timeIntervalSince1970: 200), creationDate: Date(timeIntervalSince1970: 200), relativeFolder: "")
+        let projectWithTracks = Project(
+            name: projectA.name,
+            folderURL: projectA.folderURL,
+            tracks: [t2, t1],
+            versions: [],
+            creationDate: nil,
+            tags: [],
+            bpm: 130,
+            plugins: [],
+            activity: ProjectActivity()
+        )
+
+        var persistCount = 0
+        store.onLibraryPersisted = { persistCount += 1 }
+
+        let playlist = store.createPlaylist(name: "Phone Sync", defaultProjectPath: projectA.folderURL.path)
+        let addedCount = store.syncDefaultProjectExports(for: [projectWithTracks])
+        XCTAssertEqual(addedCount, 2)
+        // Sorted chronologically (oldest first)
+        XCTAssertEqual(store.playlist(for: playlist.id)?.tracks.map(\.title), ["sketch_1", "sketch_2"])
+        let persistCountAfterFirstSync = persistCount
+
+        // Second sync is a no-op (no duplicates, no extra persist/sync)
+        XCTAssertEqual(store.syncDefaultProjectExports(for: [projectWithTracks]), 0)
+        XCTAssertEqual(persistCount, persistCountAfterFirstSync)
+
+        // Removing a track ignores it so the watcher does not re-add it
+        let firstTrack = try XCTUnwrap(store.playlist(for: playlist.id)?.tracks.first)
+        store.removeTrack(firstTrack.id, from: playlist.id)
+        XCTAssertEqual(store.syncDefaultProjectExports(for: [projectWithTracks]), 0)
+        XCTAssertEqual(store.playlist(for: playlist.id)?.tracks.map(\.title), ["sketch_2"])
+
+        // Adding a new export triggers auto-add
+        let export3 = projectA.folderURL.appendingPathComponent("sketch_3.wav")
+        try Data("RIFF3333".utf8).write(to: export3)
+        let t3 = Track(url: export3, modificationDate: Date(timeIntervalSince1970: 300), creationDate: Date(timeIntervalSince1970: 300), relativeFolder: "")
+        let updatedProject = Project(
+            name: projectA.name,
+            folderURL: projectA.folderURL,
+            tracks: [t1, t2, t3],
+            versions: [],
+            creationDate: nil,
+            tags: [],
+            bpm: 130,
+            plugins: [],
+            activity: ProjectActivity()
+        )
+        XCTAssertEqual(store.syncDefaultProjectExports(for: [updatedProject]), 1)
+        XCTAssertEqual(store.playlist(for: playlist.id)?.tracks.map(\.title), ["sketch_2", "sketch_3"])
+
+        // Changing default project clears ignored paths and syncs the new project
+        let projectB = try makeProject(name: "Originals B")
+        let exportB = projectB.folderURL.appendingPathComponent("b_1.wav")
+        try Data("RIFFBBBB".utf8).write(to: exportB)
+        let tB = Track(url: exportB, modificationDate: Date(timeIntervalSince1970: 400), creationDate: Date(timeIntervalSince1970: 400), relativeFolder: "")
+        let projectBWithTracks = Project(
+            name: projectB.name,
+            folderURL: projectB.folderURL,
+            tracks: [tB],
+            versions: [],
+            creationDate: nil,
+            tags: [],
+            bpm: 140,
+            plugins: [],
+            activity: ProjectActivity()
+        )
+        store.setDefaultProject(projectB.folderURL.path, for: playlist.id, existingProjects: [projectBWithTracks], syncExisting: true)
+        XCTAssertTrue(store.playlist(for: playlist.id)?.ignoredAutoAddPaths.isEmpty == true)
+        XCTAssertEqual(store.playlist(for: playlist.id)?.tracks.map(\.title), ["sketch_2", "sketch_3", "b_1"])
+    }
 }

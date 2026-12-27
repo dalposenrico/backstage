@@ -93,6 +93,15 @@ struct demosApp: App {
                             comparisonMarkers: markersRef
                         )
                     }
+                    storeRef.shouldWatchProjectExports = { [weak listeningRef] folderURL in
+                        listeningRef?.hasWatchedPlaylist(forProjectFolder: folderURL) == true
+                    }
+                    storeRef.onProjectsUpdated = { [weak listeningRef] updatedProjects in
+                        listeningRef?.syncDefaultProjectExports(for: updatedProjects)
+                    }
+                    if !storeRef.projects.isEmpty {
+                        listeningRef.syncDefaultProjectExports(for: storeRef.projects)
+                    }
                 }
         }
         .defaultSize(width: 1100, height: 680)

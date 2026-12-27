@@ -84,7 +84,10 @@ class AppStore: ObservableObject {
     private var libraryFallbackTimer: Timer?
     private var pendingLibraryChanges = Set<URL>()
     private var libraryChangeTask: Task<Void, Never>?
+    private var settleExportTasks: [URL: Task<Void, Never>] = [:]
     private var widgetSnapshotTask: Task<Void, Never>?
+    var onProjectsUpdated: (([Project]) -> Void)?
+    var shouldWatchProjectExports: ((URL) -> Bool)?
     private var libraryScanID = UUID()
     private var cancellables = Set<AnyCancellable>()
 
@@ -699,6 +702,7 @@ class AppStore: ObservableObject {
 
         resolvePendingExportCheckpoint(reportFailure: true)
         updateWidgetSnapshot()
+        onProjectsUpdated?(all)
     }
 
     private func startLibraryUpdates(for rootURL: URL) {
@@ -1291,6 +1295,51 @@ class AppStore: ObservableObject {
 
         let cache = inspectionCache
         Task.detached(priority: .utility) { cache.persistIfNeeded(pruneUnused: false) }
+
+        if shouldWatchProjectExports?(refreshed.folderURL) == true {
+            scheduleWatchedExportSync(for: refreshed)
+        } else {
+            onProjectsUpdated?([refreshed])
+        }
+    }
+
+    private func scheduleWatchedExportSync(for project: Project) {
+        let folderURL = project.folderURL.standardizedFileURL
+        settleExportTasks[folderURL]?.cancel()
+        settleExportTasks[folderURL] = Task { @MainActor [weak self, folderURL] in
+            // Wait until newly written audio exports stop changing size (e.g. while Ableton bounces)
+            let trackURLs = project.tracks.map(\.url)
+            if !trackURLs.isEmpty {
+                var previousSizes = Self.fileSizes(for: trackURLs)
+                for _ in 0..<6 {
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled else { return }
+                    let currentSizes = Self.fileSizes(for: trackURLs)
+                    let allPositive = !currentSizes.isEmpty && currentSizes.values.allSatisfy { $0 > 0 }
+                    if allPositive && currentSizes == previousSizes {
+                        break
+                    }
+                    previousSizes = currentSizes
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.settleExportTasks[folderURL] = nil
+            if let latest = await ProjectScanner.scanProject(at: folderURL, cache: self.inspectionCache) {
+                self.folderTree = self.folderTree.map { $0.replacingProject(latest) }
+                self.onProjectsUpdated?([latest])
+            } else {
+                self.onProjectsUpdated?([project])
+            }
+        }
+    }
+
+    private static func fileSizes(for urls: [URL]) -> [URL: Int64] {
+        var sizes: [URL: Int64] = [:]
+        for url in urls {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
+            sizes[url] = size
+        }
+        return sizes
     }
 
     func restoreOffloadedProject(_ project: Project) async throws {

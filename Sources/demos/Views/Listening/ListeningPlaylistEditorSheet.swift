@@ -24,9 +24,17 @@ struct ListeningPlaylistEditorSheet: View {
     @State private var name: String = ""
     @State private var subtitle: String = ""
     @State private var selectedGradientID: String = ListeningGradientPreset.presets[0].id
+    @State private var defaultProjectPath: String = ""
+    @State private var syncExistingExports: Bool = true
     @State private var showCoverSearch = false
     @State private var coverQuery = "moody abstract"
     @State private var savingResultID: String?
+
+    private var sortedProjects: [Project] {
+        store.projects.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+    }
 
     private var editingPlaylist: ListeningPlaylist? {
         if case .edit(let original) = mode {
@@ -110,6 +118,42 @@ struct ListeningPlaylistEditorSheet: View {
                                     .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 8))
                                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.subtleBorder, lineWidth: 0.8))
                             }
+                        }
+                    }
+
+                    // Default watched project for automatic export import + phone sync
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("AUTO-WATCH PROJECT (DEFAULT EXPORT)")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .tracking(0.8)
+                            .foregroundColor(.tertiaryText)
+
+                        Picker("Default project", selection: $defaultProjectPath) {
+                            Text("None (manual only)").tag("")
+                            ForEach(sortedProjects, id: \.folderURL) { project in
+                                Text(project.name)
+                                    .tag(project.folderURL.standardizedFileURL.path)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(Color.elevatedBg, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.subtleBorder, lineWidth: 0.8))
+
+                        if !defaultProjectPath.isEmpty {
+                            HStack(spacing: 10) {
+                                Toggle("Add existing exports now", isOn: $syncExistingExports)
+                                    .toggleStyle(.checkbox)
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(.primaryText)
+                                Spacer()
+                            }
+                            Text("New audio exports inside this project folder are automatically added here and queued for phone sync.")
+                                .font(.system(size: 11))
+                                .foregroundColor(.tertiaryText)
                         }
                     }
 
@@ -291,15 +335,19 @@ struct ListeningPlaylistEditorSheet: View {
             .padding(16)
             .background(Color.sidebarBg)
         }
-        .frame(width: 580, height: editingPlaylist == nil ? 440 : 560)
+        .frame(width: 580, height: editingPlaylist == nil ? 520 : 620)
         .background(Color.appBg)
         .onAppear {
             if let playlist = editingPlaylist {
                 name = playlist.name
                 subtitle = playlist.subtitle
                 selectedGradientID = playlist.cover.gradientID
+                defaultProjectPath = playlist.defaultProjectPath ?? ""
+                syncExistingExports = false
             } else {
                 selectedGradientID = ListeningGradientPreset.presets.randomElement()?.id ?? ListeningGradientPreset.presets[0].id
+                defaultProjectPath = ""
+                syncExistingExports = true
             }
         }
     }
@@ -320,17 +368,28 @@ struct ListeningPlaylistEditorSheet: View {
     }
 
     private func commit() {
+        let resolvedDefault = defaultProjectPath.isEmpty ? nil : defaultProjectPath
         switch mode {
         case .create(let folderID):
             let created = listeningStore.createPlaylist(
                 name: name,
                 subtitle: subtitle,
                 folderID: folderID,
-                gradientID: selectedGradientID
+                gradientID: selectedGradientID,
+                defaultProjectPath: resolvedDefault
             )
-            onCreated?(created)
+            if resolvedDefault != nil && syncExistingExports {
+                listeningStore.syncDefaultProjectExports(for: store.projects, playlistID: created.id)
+            }
+            onCreated?(listeningStore.playlist(for: created.id) ?? created)
         case .edit(let playlist):
             listeningStore.updatePlaylist(playlist.id, name: name, subtitle: subtitle)
+            listeningStore.setDefaultProject(
+                resolvedDefault,
+                for: playlist.id,
+                existingProjects: store.projects,
+                syncExisting: syncExistingExports
+            )
         }
         dismiss()
     }

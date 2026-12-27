@@ -179,8 +179,15 @@ struct ListeningPlaylist: Identifiable, Codable, Hashable {
     var isPinned: Bool
     var cover: ListeningCoverStyle
     var tracks: [ListeningTrack]
+    var defaultProjectPath: String?
+    var ignoredAutoAddPaths: Set<String>
     var createdAt: Date
     var updatedAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, subtitle, folderID, isPinned, cover, tracks
+        case defaultProjectPath, ignoredAutoAddPaths, createdAt, updatedAt
+    }
 
     init(
         id: UUID = UUID(),
@@ -190,6 +197,8 @@ struct ListeningPlaylist: Identifiable, Codable, Hashable {
         isPinned: Bool = false,
         cover: ListeningCoverStyle? = nil,
         tracks: [ListeningTrack] = [],
+        defaultProjectPath: String? = nil,
+        ignoredAutoAddPaths: Set<String> = [],
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -200,8 +209,28 @@ struct ListeningPlaylist: Identifiable, Codable, Hashable {
         self.isPinned = isPinned
         self.cover = cover ?? ListeningCoverStyle(gradientID: ListeningGradientPreset.deterministicID(for: name))
         self.tracks = tracks
+        self.defaultProjectPath = defaultProjectPath.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        self.ignoredAutoAddPaths = Set(ignoredAutoAddPaths.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        folderID = try container.decodeIfPresent(UUID.self, forKey: .folderID)
+        isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        cover = try container.decodeIfPresent(ListeningCoverStyle.self, forKey: .cover)
+            ?? ListeningCoverStyle(gradientID: ListeningGradientPreset.deterministicID(for: name))
+        tracks = try container.decodeIfPresent([ListeningTrack].self, forKey: .tracks) ?? []
+        defaultProjectPath = try container.decodeIfPresent(String.self, forKey: .defaultProjectPath)
+            .map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        let decodedIgnored = try container.decodeIfPresent([String].self, forKey: .ignoredAutoAddPaths) ?? []
+        ignoredAutoAddPaths = Set(decodedIgnored.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
 
     var totalDuration: TimeInterval {
@@ -544,26 +573,132 @@ final class ListeningStore: ObservableObject {
 
     // MARK: - Playlist CRUD
 
+    func defaultProject(for playlist: ListeningPlaylist, in projects: [Project]) -> Project? {
+        guard let path = playlist.defaultProjectPath else { return nil }
+        let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
+        return projects.first { $0.folderURL.standardizedFileURL.path == standardized }
+    }
+
+    func hasWatchedPlaylist(forProjectFolder folderURL: URL) -> Bool {
+        let target = folderURL.standardizedFileURL.path
+        return playlists.contains { playlist in
+            guard let path = playlist.defaultProjectPath else { return false }
+            return URL(fileURLWithPath: path).standardizedFileURL.path == target
+        }
+    }
+
     @discardableResult
     func createPlaylist(
         name: String,
         subtitle: String = "",
         folderID: UUID? = nil,
-        gradientID: String? = nil
+        gradientID: String? = nil,
+        defaultProjectPath: String? = nil
     ) -> ListeningPlaylist {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedName = clean.isEmpty ? "Untitled Playlist" : clean
+        let normalizedDefaultPath = defaultProjectPath.flatMap { path -> String? in
+            let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : URL(fileURLWithPath: trimmed).standardizedFileURL.path
+        }
         let playlist = ListeningPlaylist(
             name: resolvedName,
             subtitle: subtitle.trimmingCharacters(in: .whitespacesAndNewlines),
             folderID: folderID,
             cover: ListeningCoverStyle(
                 gradientID: gradientID ?? ListeningGradientPreset.deterministicID(for: resolvedName)
-            )
+            ),
+            defaultProjectPath: normalizedDefaultPath
         )
         playlists.append(playlist)
         persist()
         return playlist
+    }
+
+    func setDefaultProject(
+        _ projectFolderPath: String?,
+        for playlistID: UUID,
+        existingProjects: [Project] = [],
+        syncExisting: Bool = true
+    ) {
+        guard let idx = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        let normalized = projectFolderPath.flatMap { path -> String? in
+            let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : URL(fileURLWithPath: trimmed).standardizedFileURL.path
+        }
+        let didChange = playlists[idx].defaultProjectPath != normalized
+        if didChange {
+            playlists[idx].defaultProjectPath = normalized
+            playlists[idx].ignoredAutoAddPaths.removeAll()
+            playlists[idx].updatedAt = Date()
+            persist()
+        }
+        if normalized != nil, syncExisting, !existingProjects.isEmpty {
+            _ = syncDefaultProjectExports(for: existingProjects, playlistID: playlistID)
+        }
+    }
+
+    /// Checks playlists with a configured default project and appends any new audio exports.
+    /// Returns the total number of tracks added.
+    @discardableResult
+    func syncDefaultProjectExports(for projects: [Project], playlistID: UUID? = nil) -> Int {
+        guard !projects.isEmpty else { return 0 }
+        var projectsByPath: [String: Project] = [:]
+        for project in projects {
+            projectsByPath[project.folderURL.standardizedFileURL.path] = project
+        }
+
+        var newlyAdded: [(playlistID: UUID, track: ListeningTrack)] = []
+        var modifiedPlaylistIndices = Set<Int>()
+
+        for pIdx in playlists.indices {
+            if let playlistID, playlists[pIdx].id != playlistID { continue }
+            guard let rawPath = playlists[pIdx].defaultProjectPath else { continue }
+            let projectPath = URL(fileURLWithPath: rawPath).standardizedFileURL.path
+            guard let project = projectsByPath[projectPath] else { continue }
+
+            let existingPaths = Set(playlists[pIdx].tracks.map {
+                URL(fileURLWithPath: $0.filePath).standardizedFileURL.path
+            })
+            let ignoredPaths = playlists[pIdx].ignoredAutoAddPaths
+
+            let candidates = project.tracks
+                .filter { Self.isSupportedAudioURL($0.url) }
+                .sorted { lhs, rhs in
+                    let lDate = lhs.modificationDate ?? lhs.creationDate ?? .distantPast
+                    let rDate = rhs.modificationDate ?? rhs.creationDate ?? .distantPast
+                    return lDate < rDate
+                }
+
+            for track in candidates {
+                let standardized = track.url.standardizedFileURL.path
+                guard !existingPaths.contains(standardized),
+                      !ignoredPaths.contains(standardized) else { continue }
+                let size = (try? track.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                guard size > 0 else { continue }
+
+                let item = ListeningTrack(
+                    filePath: standardized,
+                    linkedProjectPath: project.folderURL.standardizedFileURL.path,
+                    addedAt: Date()
+                )
+                playlists[pIdx].tracks.append(item)
+                modifiedPlaylistIndices.insert(pIdx)
+                newlyAdded.append((playlistID: playlists[pIdx].id, track: item))
+            }
+        }
+
+        guard !newlyAdded.isEmpty else { return 0 }
+        let now = Date()
+        for pIdx in modifiedPlaylistIndices {
+            playlists[pIdx].updatedAt = now
+        }
+        persist()
+
+        for entry in newlyAdded {
+            probeDuration(for: entry.track, in: entry.playlistID)
+        }
+        return newlyAdded.count
     }
 
     func updatePlaylist(
@@ -750,6 +885,11 @@ final class ListeningStore: ObservableObject {
 
     func removeTrack(_ trackID: UUID, from playlistID: UUID) {
         guard let idx = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        if let removed = playlists[idx].tracks.first(where: { $0.id == trackID }),
+           playlists[idx].defaultProjectPath != nil {
+            let standardized = URL(fileURLWithPath: removed.filePath).standardizedFileURL.path
+            playlists[idx].ignoredAutoAddPaths.insert(standardized)
+        }
         playlists[idx].tracks.removeAll { $0.id == trackID }
         playlists[idx].updatedAt = Date()
         persist()

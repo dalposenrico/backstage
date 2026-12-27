@@ -128,6 +128,27 @@ struct ListeningPlaylistDetailView: View {
                                 Text(summaryParts.joined(separator: " · "))
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundColor(.secondaryText)
+
+                                if let watchedProject = listeningStore.defaultProject(for: playlist, in: store.projects) {
+                                    Button {
+                                        onEditPlaylist(playlist)
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "dot.radiowaves.left.and.right")
+                                                .font(.system(size: 9.5, weight: .semibold))
+                                            Text("Auto-watching · \(watchedProject.name)")
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                        }
+                                        .foregroundColor(.accent)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(Color.accent.opacity(0.12), in: Capsule())
+                                        .overlay(Capsule().stroke(Color.accent.opacity(0.28), lineWidth: 0.7))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("New exports in this project folder are automatically added here and synced")
+                                    .padding(.top, 2)
+                                }
                             }
 
                             Spacer()
