@@ -293,6 +293,15 @@ def get_ableton_window_titles(target_app_path: str | None = None) -> list[str]:
     return titles
 
 
+def is_export_dialog_open(titles: list[str]) -> bool:
+    """Returns True if Ableton's Export Audio/Video dialog is already open."""
+    for title in titles:
+        t = title.strip().lower()
+        if t == "export audio/video" or t.startswith("export audio"):
+            return True
+    return False
+
+
 def find_main_ableton_window_title(titles: list[str]) -> str | None:
     """
     Finds the main Live project window title among all open windows.
@@ -535,10 +544,18 @@ def notify(title: str, message: str):
     ])
 
 
-def automate_ableton(folder_path: str, target_name: str, create_new_version: bool, target_app_path: str | None = None) -> bool:
+def automate_ableton(
+    folder_path: str,
+    target_name: str,
+    create_new_version: bool,
+    target_app_path: str | None = None,
+    export_dialog_open: bool = False,
+) -> bool:
     """
     Executes a single, fast, atomic AppleScript automation.
     Completes in ~2.5 - 3.5 seconds total with zero subprocess polling lag.
+    If Ableton's Export Audio/Video dialog is already open, raises it and clicks
+    Export immediately without running Save Live Set As... or re-triggering Cmd+Shift+R.
     Navigates the Save dialog directly to folder_path using Cmd+Shift+G so exports
     always land in the correct project folder.
     Works identically on single-screen and dual-screen configurations.
@@ -552,25 +569,67 @@ def automate_ableton(folder_path: str, target_name: str, create_new_version: boo
     else:
         activate_app = 'tell application "Live" to activate'
 
-    save_as_part = f'''
-    -- Save Live Set As... (Shift + Cmd + S)
-    tell process procName
-        keystroke "s" using {{command down, shift down}}
-    end tell
-    delay 0.5
+    if export_dialog_open:
+        prep_and_open_export_part = '''
+        -- Export Audio/Video is already open: raise it and go straight to clicking Export
+        tell process procName
+            try
+                set exportWin to first window whose name is "Export Audio/Video"
+                perform action "AXRaise" of exportWin
+            end try
+        end tell
+        delay 0.1
+        '''
+    else:
+        save_as_part = f'''
+        -- Save Live Set As... (Shift + Cmd + S)
+        tell process procName
+            keystroke "s" using {{command down, shift down}}
+        end tell
+        delay 0.5
 
-    set the clipboard to "{escaped_target}"
-    tell process procName
-        keystroke "a" using {{command down}}
-        delay 0.05
-        keystroke "v" using {{command down}}
-        delay 0.15
-        key code 36 -- Return to save new set
-    end tell
-    delay 1.0
-    ''' if create_new_version else '''
-    delay 0.2
-    '''
+        set the clipboard to "{escaped_target}"
+        tell process procName
+            keystroke "a" using {{command down}}
+            delay 0.05
+            keystroke "v" using {{command down}}
+            delay 0.15
+            key code 36 -- Return to save new set
+        end tell
+        delay 1.0
+        ''' if create_new_version else '''
+        delay 0.2
+        '''
+
+        prep_and_open_export_part = f'''
+        -- 1. Raise real project window (ignoring floating plugin windows with "/")
+        tell process procName
+            set mainWin to missing value
+            repeat with w in (every window)
+                try
+                    set wName to name of w
+                    if wName does not contain "/" and wName is not "" and wName is not procName and wName is not "Live" then
+                        set mainWin to w
+                        exit repeat
+                    end if
+                end try
+            end repeat
+            if mainWin is not missing value then
+                perform action "AXRaise" of mainWin
+            end if
+        end tell
+        delay 0.2
+
+        {save_as_part}
+
+        -- 2. Open Export Audio/Video (Shift + Cmd + R) unless already open
+        tell process procName
+            if not (exists (first window whose name is "Export Audio/Video")) then
+                keystroke "r" using {{command down, shift down}}
+                delay 0.5
+            end if
+        end tell
+        '''
 
     atomic_script = f'''
     {activate_app}
@@ -597,31 +656,7 @@ def automate_ableton(folder_path: str, target_name: str, create_new_version: boo
         set procName to name of liveProc
         set frontmost of process procName to true
 
-        -- 1. Raise real project window (ignoring floating plugin windows with "/")
-        tell process procName
-            set mainWin to missing value
-            repeat with w in (every window)
-                try
-                    set wName to name of w
-                    if wName does not contain "/" and wName is not "" and wName is not procName and wName is not "Live" then
-                        set mainWin to w
-                        exit repeat
-                    end if
-                end try
-            end repeat
-            if mainWin is not missing value then
-                perform action "AXRaise" of mainWin
-            end if
-        end tell
-        delay 0.2
-
-        {save_as_part}
-
-        -- 2. Open Export Audio/Video (Shift + Cmd + R)
-        tell process procName
-            keystroke "r" using {{command down, shift down}}
-        end tell
-        delay 0.5
+        {prep_and_open_export_part}
 
         -- 3. Confirm Export settings dialog (Return clicks 'Export' and opens Save dialog)
         repeat 10 times
@@ -716,8 +751,14 @@ def main():
     print(f"🎵 Active Set:     {current_set_name}")
 
     already_exported = has_existing_export(project_folder, current_set_name)
+    export_dialog_open = is_export_dialog_open(win_titles)
 
-    if already_exported:
+    if export_dialog_open:
+        target_name = current_set_name
+        create_new_version = False
+        print(f"⚡ Export Audio/Video dialog is already open — clicking Export immediately for '{target_name}'.")
+        notify("goodvibrations HQ", f"Clicking Export: {target_name}...")
+    elif already_exported:
         base_name, highest_version = extract_base_and_versions(project_folder, current_set_name)
         next_version = highest_version + 1
         target_name = f"{base_name}_{next_version}"
@@ -732,7 +773,13 @@ def main():
         print(f"🎵 Exporting as '{target_name}'.")
         notify("goodvibrations HQ", f"Exporting: {target_name}...")
 
-    success = automate_ableton(str(project_folder), target_name, create_new_version=create_new_version, target_app_path=app_path)
+    success = automate_ableton(
+        str(project_folder),
+        target_name,
+        create_new_version=create_new_version,
+        target_app_path=app_path,
+        export_dialog_open=export_dialog_open,
+    )
 
     if success:
         action_desc = "New version saved and exporting" if create_new_version else "Exporting"
